@@ -1,0 +1,21 @@
+{
+  "name": "Kacpers ViceTuner",
+  "icons_url": "icons.json?v=5",
+  "payloads": [
+    {
+      "id": "kacpers-vicetuner",
+      "name": "Kacpers ViceTuner",
+      "filename": "KacpersViceTuner_v2.4.1.elf",
+      "url": "https://github.com/KacperFR/Kacpers-ViceTuner/releases/download/v2.4.1/KacpersViceTuner_v2.4.1.elf",
+      "description": "Kacpers ViceTuner (PS5 14.23 / ElNino edition): All-in-one GTA VI live runtime tuner for PS5 & PS5 Pro with Adaptive FG Output FPS Cap, Native GPU Frame Generation & VRR LFC, 120 Hz, PS5 ReShade, Camera FOV & Ultrawide, Anti-Downgrade, DRS and Dynamic Weather",
+      "version": "v2.4.1",
+      "last_update": "2026-12-23",
+      "category": "Game Patches",
+      "checksum": "ec92fb8c34ff731b21658b36e368afd21ce4eca9388ba40ec9f6d6cc70fbf33e",
+      "author": "KacperFR (based on ViceTuner by HSgod)",
+      "icon_key": "vicetuner",
+      "details_url": "https://raw.githubusercontent.com/KacperFR/Kacpers-ViceTuner/main/README.md",
+      "source": "https://github.com/KacperFR/Kacpers-ViceTuner"
+    }
+  ]
+}
