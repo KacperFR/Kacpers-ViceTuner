@@ -420,19 +420,27 @@ void vt_bridge_test_rewind_fps_clock(unsigned long ms) {
 
 uint32_t vt_pack_fg_pp_flags(const struct vt_config *cfg) {
     return (cfg->fg_sharpness & 0xffu)
-         | ((cfg->fg_depth_fx & 0xffu) << 8)
+         | ((cfg->fg_depth_fx & 0x3u) << 8)
+         | ((cfg->fg_anti_ghost & 0x3u) << 10)
+         | ((cfg->fg_hud_guard & 0x3u) << 12)
+         | ((cfg->fg_scene_cut & 0x3u) << 14)
          | ((cfg->fg_dof_focus & 0xffu) << 16)
          | (cfg->fg_mode == 3u ? (cfg->fg_enhanced_hud ? 6u : 2u) << 24 : 0u)
-         | (cfg->reflex ? (1u << 24) : 0u);
+         | (cfg->reflex ? (1u << 24) : 0u)
+         | ((cfg->fg_debug & 0x3u) << 27);
 }
 
 static int fg_ctrl_slot_valid(const struct fg_rt_ctrl *cur) {
-    uint32_t cap = FG_CTRL_GET_CAP_FPS(cur->atw_disabled);
+    uint32_t cap_us = FG_CTRL_GET_CAP_US(cur->atw_disabled);
+    uint32_t min_us = FG_CTRL_GET_MIN_US(cur->atw_disabled);
+    uint32_t pace = FG_CTRL_GET_PACING(cur->atw_disabled);
     return cur->fg_paused <= 1u &&
-           (cur->atw_disabled & ~0x0000ff01u) == 0u &&
-           (cap == 0u || (cap >= 40u && cap <= 120u)) &&
+           (cur->atw_disabled & ~0x03ffff01u) == 0u &&
+           (cap_us == 0u || (cap_us >= 8000u && cap_us <= 26000u)) &&
+           (min_us == 0u || (min_us >= 19000u && min_us <= 52000u)) &&
+           pace <= 2u &&
            cur->fg_mode <= 3u &&
-           (cur->pp_flags & ~0x07ffffffu) == 0u;
+           (cur->pp_flags & ~0x1fffffffu) == 0u;
 }
 
 static void push_fg_ctrl_to_game(struct vt_state *st) {
@@ -465,7 +473,8 @@ static void push_fg_ctrl_to_game(struct vt_state *st) {
     }
     memset(&ctrl, 0, sizeof(ctrl));
     ctrl.fg_paused    = (st->cfg.fg && !g_pause_120_active) ? 0u : 1u;
-    ctrl.atw_disabled = FG_CTRL_PACK_ATW_CAP(st->cfg.atw, st->cfg.fg_target_fps);
+    ctrl.atw_disabled = FG_CTRL_PACK_ATW_WORD(st->cfg.atw, st->cfg.fg_target_fps,
+                                              st->cfg.fg_min_fps, st->cfg.fg_pacing);
     ctrl.fg_mode      = (st->cfg.fg_mode <= 3u) ? st->cfg.fg_mode : 1u;
     ctrl.pp_flags     = vt_pack_fg_pp_flags(&st->cfg);
     if (g_io.read_mem && memcmp(&cur, &ctrl, sizeof(ctrl)) == 0)

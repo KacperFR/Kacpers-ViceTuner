@@ -283,9 +283,10 @@ static FG_NOINLINE uint32_t dispatch_fg_compute(const struct fg_rt_syms *s, stru
                                                 uint32_t curr_idx, uint32_t bidi_mode);
 static FG_NOINLINE int run_fg_pass(const struct fg_rt_syms *s,
                                    struct fg_pace_ctl *sched,
-                                   uint32_t cidx, uint32_t bidi_mode, int32_t max_q) {
+                                   uint32_t cidx, uint32_t bidi_mode) {
     struct fg_rt_ctx *c = fg_ctx(s);
     int32_t target = (bidi_mode >= 3u) ? FG_BUF_IDX_B : FG_BUF_IDX_A;
+    int32_t max_q = ((bidi_mode & 7u) >= 3u) ? 99 : 1;
     int32_t cur_q = wait_buf_idle(s, sched, target, (bidi_mode == 4u) ? 25u : 85u);
     uint32_t why = SKIP_PEND;
     if (cur_q >= 0 && cur_q <= max_q) {
@@ -303,7 +304,9 @@ static FG_NOINLINE int run_fg_pass(const struct fg_rt_syms *s,
 }
 static FG_NOINLINE uint32_t fg_cap_allow(struct fg_pace_ctl *sched, uint32_t real_us,
                                          uint32_t atw_word, uint32_t max_gen) {
-    return fg_sched_cap_frames(&sched->cap_acc, real_us, FG_CTRL_GET_CAP_FPS(atw_word), max_gen);
+    return fg_sched_cap_us(&sched->cap_acc, real_us,
+                           FG_CTRL_GET_CAP_US(atw_word),
+                           FG_CTRL_GET_MIN_US(atw_word), max_gen);
 }
 static FG_NOINLINE void pace_smooth_slot(const struct fg_rt_syms *s, struct fg_rt_ctx *c,
                                          struct fg_pace_ctl *sched) {
@@ -325,6 +328,7 @@ static FG_NOINLINE void pace_smooth_slot(const struct fg_rt_syms *s, struct fg_r
     uint32_t base_us = target_frame_us(c);
     int is_60hz = is_60hz_mode(c, base_us);
     uint32_t sm_us = base_us;
+    uint32_t atw_word = ctrl->atw_disabled;
     if (!is_60hz) {
         uint32_t dt_eop = 0u;
         if (gpu_ready) {
@@ -333,11 +337,12 @@ static FG_NOINLINE void pace_smooth_slot(const struct fg_rt_syms *s, struct fg_r
                 dt_eop = t_eop - sched->last_eop_us;
             sched->last_eop_us = t_eop;
         }
-        sm_us = fg_sched_smooth_update(sched->smooth_us, base_us, gpu_ready != 1, dt_eop);
+        sm_us = fg_sched_smooth_update_ex(sched->smooth_us, base_us, gpu_ready != 1, dt_eop,
+                                          FG_CTRL_GET_PACING(atw_word));
         sched->smooth_us = sm_us;
     }
     int do_3x = (fmode_cfg == 2u && !is_60hz && sm_us <= 36000u && base_us >= 22000u);
-    uint32_t cap_n = fg_cap_allow(sched, sm_us, ctrl->atw_disabled, do_3x ? 2u : 1u);
+    uint32_t cap_n = fg_cap_allow(sched, sm_us, atw_word, do_3x ? 2u : 1u);
     if (cap_n < 2u)
         do_3x = 0;
     uint32_t step_us = do_3x ? (sm_us / 3u) : (sm_us >> 1);
@@ -354,9 +359,9 @@ static FG_NOINLINE void pace_smooth_slot(const struct fg_rt_syms *s, struct fg_r
         } else {
             /* Render BOTH FG1 and (in 3x) FG2 BEFORE releasing fg_done_head or flipping
              * FG1 so prev=swap[sbuf^1] and G-buffer vel/depth stay 100% pure Frame N. */
-            mid_ok = run_fg_pass(s, sched, sbuf, (do_3x ? 2u : 1u) | (dst_b << 3), 1);
+            mid_ok = run_fg_pass(s, sched, sbuf, (do_3x ? 2u : 1u) | (dst_b << 3));
             if (mid_ok && do_3x)
-                two_ok = run_fg_pass(s, sched, sbuf, 3u, 99);
+                two_ok = run_fg_pass(s, sched, sbuf, 3u);
         }
     }
     /* FG compute for slot qh finished reading vel/depth/prev: unblock next frame's DCBs
@@ -384,7 +389,7 @@ static FG_NOINLINE void pace_smooth_slot(const struct fg_rt_syms *s, struct fg_r
                     t_next = t2;
             }
         } else if (fmode_cfg != 2u && pp_on &&
-                   run_fg_pass(s, sched, sbuf, 4u, 99)) {
+                   run_fg_pass(s, sched, sbuf, 4u)) {
             real_idx = FG_BUF_IDX_B;
         }
         pace_wait_step(s, sched, t_next + (uint64_t)step_us, t_prev);
@@ -658,7 +663,7 @@ static FG_NOINLINE const uint32_t *get_param_td(const void *params, int k) {
     if (!valid_va(tptr)) return 0;
     return (const uint32_t *)(uintptr_t)tptr;
 }
-static FG_NOINLINE void *run_upscaler_frame(uint32_t mode, void *out, void *ctx, void *params) {
+static FG_NOINLINE void *run_upscaler_frame(void *out, void *ctx, void *params, uint32_t mode) {
     const struct fg_rt_syms *s = fg_syms();
     struct fg_rt_ctx *c = fg_ctx(s);
     struct fg_pace_ctl *sched = fg_sched(c);
@@ -670,7 +675,7 @@ static FG_NOINLINE void *run_upscaler_frame(uint32_t mode, void *out, void *ctx,
         uint32_t vh = 0u, vw = td_dim2d(vtd, &vh);
         if (vw == 0u) {
             vtd = 0;
-        } else if (vw >= 640u && vh >= 360u) {
+        } else if (ok_vel_dim(vw, vh)) {
             int k;
 #pragma clang loop unroll(disable)
             for (k = 0; k < 8; k++) {
@@ -926,11 +931,11 @@ int32_t fg_hook_pad_read(int32_t handle, void *data, int32_t count) {
 }
 __attribute__((used, visibility("hidden")))
 void *fg_hook_taa2u_exec(void *out, void *ctx, void *params) {
-    return run_upscaler_frame(6u, out, ctx, params);
+    return run_upscaler_frame(out, ctx, params, 6u);
 }
 __attribute__((used, visibility("hidden")))
 void *fg_hook_pssr_exec(void *out, void *ctx, void *params) {
-    return run_upscaler_frame(5u, out, ctx, params);
+    return run_upscaler_frame(out, ctx, params, 5u);
 }
 static inline void dcb_probe_eop(struct dcb_probe *p,
                                  struct fg_pace_ctl *sched, uint64_t a0, uint32_t reflex_on) {

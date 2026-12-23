@@ -11,12 +11,12 @@
 
 /* ABI & scratchpad layout static invariants */
 _Static_assert(sizeof(struct fg_rt_ctrl) == 16u, "fg_rt_ctrl must be 16 B");
-_Static_assert(sizeof(struct fg_rt_syms) == 5824u, "fg_rt_syms must be 5824 B");
+_Static_assert(sizeof(struct fg_rt_syms) == 6560u, "fg_rt_syms must be 6560 B");
 _Static_assert(offsetof(struct fg_rt_syms, shader_code) == 0x00a0u, "shader_code must be at +0x00a0");
-_Static_assert(sizeof(((struct fg_rt_syms *)0)->shader_code) == 5264u, "shader_code must be 5264 B");
-_Static_assert(offsetof(struct fg_rt_syms, pm4_init) == 0x1530u, "pm4_init must be at +0x1530");
-_Static_assert(offsetof(struct fg_rt_syms, res_desc) == 0x15f8u, "res_desc must be at +0x15f8");
-_Static_assert(offsetof(struct fg_rt_syms, fn_pad_read_state) == 0x16a0u, "fn_pad_read_state must be at +0x16a0");
+_Static_assert(sizeof(((struct fg_rt_syms *)0)->shader_code) == 6000u, "shader_code must be 6000 B");
+_Static_assert(offsetof(struct fg_rt_syms, pm4_init) == 0x1810u, "pm4_init must be at +0x1810");
+_Static_assert(offsetof(struct fg_rt_syms, res_desc) == 0x18d8u, "res_desc must be at +0x18d8");
+_Static_assert(offsetof(struct fg_rt_syms, fn_pad_read_state) == 0x1980u, "fn_pad_read_state must be at +0x1980");
 _Static_assert(sizeof(struct fg_rt_ctx) == 256u, "fg_rt_ctx must be 256 B");
 _Static_assert(sizeof(struct fg_held_slot) == 32u, "fg_held_slot must be 32 B");
 _Static_assert(FG_SCHED_OFF + sizeof(struct fg_pace_ctl) <= FG_DESC0_OFF,
@@ -366,6 +366,36 @@ int main(void) {
         for (i = 0u; i < 1000u; i++)
             tot_fg += fg_sched_cap_frames(&acc, 40000u, 60u, 2u);
         assert(tot_fg >= 1399u && tot_fg <= 1400u); /* 1000 + ~1400 = 2400 frames in 40 s == 60.0 FPS */
+
+        /* Auto-bypass floor (min_fps=25 -> 40000 us): 22 FPS (45000 us) bypasses FG completely,
+         * while 30 FPS (33367 us) generates normally. */
+        acc = 9999u;
+        assert(fg_sched_cap_frames_ex(&acc, 45000u, 60u, 25u, 1u) == 0u && acc == 0u);
+        assert(fg_sched_cap_frames_ex(&acc, 33367u, 60u, 25u, 1u) == 1u);
+
+        /* Pacing stability modes (fg_sched_smooth_update_ex):
+         *   Strict Stable (1) ignores 39 ms spike (>= 38 ms) and damps slower than Adaptive (0),
+         *   Snappy (2) tracks and decays faster than Adaptive (0). */
+        assert(fg_sched_smooth_update_ex(25000u, 25000u, 1, 39000u, 1u) == 25000u);
+        assert(fg_sched_smooth_update_ex(25000u, 25000u, 1, 33000u, 1u) <
+               fg_sched_smooth_update_ex(25000u, 25000u, 1, 33000u, 0u));
+        assert(fg_sched_smooth_update_ex(25000u, 25000u, 1, 33000u, 2u) >
+               fg_sched_smooth_update_ex(25000u, 25000u, 1, 33000u, 0u));
+
+        /* v2.5.0 fg_shader_flags packing (anti_ghost, hud_guard, scene_cut, debug, universal stroke HUD): */
+        {
+            uint32_t pp2 = (25u) | (1u << 8) | (2u << 10) | (1u << 12) | (2u << 14) |
+                           (50u << 16) | (1u << 27);
+            uint32_t sw = fg_shader_flags(1u, pp2, 0u);
+            assert((sw & 3u) == 1u);                 /* phase = Smooth 2x */
+            assert(((sw >> 2) & 3u) == 2u);          /* anti_ghost = Ultra Clean */
+            assert(((sw >> 4) & 3u) == 1u);          /* hud_guard = Enhanced Edge */
+            assert(((sw >> 6) & 3u) == 2u);          /* scene_cut = Strict */
+            assert(((sw >> 8) & 0xffu) == 25u);      /* RCAS sharpness */
+            assert(((sw >> 16) & 3u) == 1u);         /* depth_fx */
+            assert(((sw >> 22) & 3u) == 1u);         /* debug = Split-Screen */
+            assert(((sw >> 24) & 0xffu) == 50u);     /* dof_focus */
+        }
     }
 
     puts("all FG pacing scheduler checks passed");

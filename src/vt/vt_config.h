@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VT_VERSION      "2.4.1"
+#define VT_VERSION      "2.5.0"
 #define VT_DATA_DIR     "/data/vicetuner"
 #define VT_CONFIG_PATH  "/data/vicetuner/config.txt"
 #define VT_LEGACY_PATH  "/data/gtavi-unlockfps/fps.txt"
@@ -33,7 +33,13 @@ struct vt_config {
     uint32_t fg;              /* 0 = off, 1 = FrameGen (2, v2.0.0's VRR LFC, is read as lfc=1) */
     uint32_t fg_mode;         /* 0 = Low-Latency 2x, 1 = Smooth 2x, 2 = Smooth 3x, 3 = MOTION 2x */
     uint32_t fg_target_fps;   /* 0 = uncapped (full 2x/3x), 40..120 = adaptive FG output FPS cap */
-    uint32_t fg_enhanced_hud; /* opt-in, MOTION only */
+    uint32_t fg_min_fps;      /* 0 = off, 20..50 = auto-bypass FG if real FPS drops below floor */
+    uint32_t fg_anti_ghost;   /* 0 = Balanced, 1 = Strict, 2 = Ultra Clean, 3 = Fluid */
+    uint32_t fg_hud_guard;    /* 0 = Standard, 1 = Enhanced Edge (all modes), 2 = Aggressive Safe, 3 = Minimal */
+    uint32_t fg_scene_cut;    /* 0 = OFF (1200px), 1 = Balanced (320px), 2 = Strict (180px) */
+    uint32_t fg_pacing;       /* 0 = Adaptive VRR, 1 = Strict Stable, 2 = Snappy Recovery */
+    uint32_t fg_debug;        /* 0 = OFF, 1 = Split-Screen Compare, 2 = Motion/Guard Tint */
+    uint32_t fg_enhanced_hud; /* opt-in, MOTION only (legacy alias; fg_hud_guard=1 works in all modes) */
     uint32_t fg_sharpness;    /* 0..100: Native PS5 GPU RCAS sharpening on generated frames */
     uint32_t fg_depth_fx;     /* 0 = off, 1 = foreground-only RCAS, 2 = depth-aware Photo DoF */
     uint32_t fg_dof_focus;    /* 0..100: reversed-Z focal plane distance for Depth DoF (default 50) */
@@ -79,6 +85,7 @@ struct vt_config {
 #define VT_COMPAT_LFC_WITH_FG      (1u << 4) /* lfc=1 with fg=1 (LFC steps aside) */
 #define VT_COMPAT_LOD_LOCK_WARN    (1u << 5) /* lod_lock=1 advisory (driving rubberbanding) */
 #define VT_COMPAT_PRO_100_OOM      (1u << 6) /* pro_highres=1 + res_pct>90 (low main pool headroom) */
+#define VT_COMPAT_FG_MIN_EXCEEDS   (1u << 7) /* fg_min_fps >= fg_target_fps */
 
 uint32_t vt_check_compat(const struct vt_config *cfg, int is_pro,
                          char *warn_buf, size_t warn_cap);

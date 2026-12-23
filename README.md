@@ -15,9 +15,16 @@
 
 An all-in-one `.elf` runtime payload for jailbroken **PlayStation 5** & **PS5 Pro** consoles (including **FW 14.00–14.23 via [BreadJS/elnino](https://github.com/BreadJS/elnino)**) combining the **GTA VI FPS Unlocker**, native **PS5 GPU Frame Generation with Adaptive FG Output FPS Cap (`fg_target_fps`) & VRR LFC**, **120 Hz auto-negotiation**, **PS5 ReShade**, **Live Camera FOV & 21:9/32:9 Ultrawide**, **Anti-Downgrade toggles**, **Dynamic Weather**, and an embedded **Web UI (`http://<PS5-IP>:6160`)**—all in a single payload, without modifying any game files on disk.
 
-### What's New in Kacpers ViceTuner
+### What's New in Kacpers ViceTuner v2.5.0 (Pro FrameGen Edition)
 * **Full PS5 FW 14.23 (`BreadJS/elnino`) Support:** Rebuilds `ps5-payload-sdk`'s `crt1.o` from commit `dfcd88c` (adding `14.23` / `14.40` / `14.42` kernel offsets and `kernel_procio`/`rtld` fixes), probes `vm_pmap + 0x20` (`0x308` on 14.23) first in DMAP `ptwalk`, and adds a DMAP `ptwalk_read()` fallback.
-* **Adaptive FG Output FPS Cap (`fg_target_fps`):** Set a live target output ceiling (`OFF`, `60`, `80`, `90`, `120` in Web UI or `40..120` in `config.txt`) so FrameGen only generates the frames needed to reach your target FPS—e.g. at **45 real FPS** with **2x FG** and `fg_target_fps=60`, it generates 15 FG frames/s for **60 FPS** instead of jumping to 90 FPS (and at 60+ real FPS it passes native frames through with zero FG overhead).
+* **Adaptive FG Output FPS Cap (`fg_target_fps`):** Set a live target output ceiling (`OFF`, `48`, `60`, `72`, `80`, `90`, `100`, `120` in Web UI or `40..120` in `config.txt`) so FrameGen only generates the frames needed to reach your target FPS—e.g. at **45 real FPS** with **2x FG** and `fg_target_fps=60`, it generates 15 FG frames/s for **60 FPS** instead of jumping to 90 FPS (and at 60+ real FPS passes native frames straight through with zero GPU overhead).
+* **Auto-Bypass Floor (`fg_min_fps`):** Automatically pauses FG during heavy dips below a configurable real-FPS floor (`20`–`40 FPS`) so FrameGen never compounds stutters, then seamlessly resumes as soon as real FPS recovers.
+* **Live GPU Anti-Ghosting Strength (`fg_anti_ghost`):** 4 live GPU shader profiles (`Balanced`, `Strict`, `Ultra Clean`, `Fluid`) that dynamically scale bidirectional & temporal rejection thresholds across Smooth 2x, Smooth 3x, MOTION 2x, and Low-Latency 2x.
+* **Universal HUD Protection Level (`fg_hud_guard`):** `Standard`, `Enhanced Edge` (pixel-level stroke guard now available in **ALL** FG modes, not just MOTION 2x), `Aggressive Safe` (stronger static text/menu lock), and `Minimal / No-HUD` (edge-to-edge FG without minimap/reticle cutouts).
+* **Scene-Cut & Whip-Pan Stability Guard (`fg_scene_cut`):** Clamps extreme motion-vector spikes (`OFF / 1200 px`, `Balanced / 320 px`, `Strict / 180 px`) so camera cuts, interior transitions, and explosions never flash or smear.
+* **Pacing Stability Mode (`fg_pacing`):** Choose between `Adaptive` (VRR), `Strict Stable` (heavily damped anti-judder for fixed-Hz TVs), or `Snappy` (fast recovery after heavy load).
+* **Live Compare / Debug Overlay (`fg_debug`):** Instant GPU **Split-Screen Compare** (Left = native real frame, Right = FrameGen + Post-FX with cyan center divider) and **Motion/Guard Tint** visualizer (Green = FG-warped, Magenta = protected native) for zero-guesswork live tuning.
+* **Upgraded Pro Web UI:** New Miami-neon `PRO FG` header, live FG Engine Status badge strip, and 1-click **Adaptive 60 Cap**, **40 → 80 Clean FG**, **40 → 120 Smooth 3x**, **30 → 60 Butter TV**, and **Zero-Lag Action** presets.
 
 ## Features
 

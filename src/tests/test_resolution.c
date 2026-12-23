@@ -90,7 +90,7 @@ int main(void) {
         assert(parse_refresh_hz("60", &hz) == 0 && hz == REFRESH_HZ_60);
         assert(parse_refresh_hz("120", &hz) == 0 && hz == REFRESH_HZ_120);
         assert(parse_refresh_hz("90", &hz) == -1);
-        assert(sizeof(struct fg_rt_syms) == 5824u);
+        assert(sizeof(struct fg_rt_syms) == 6560u);
         assert(sizeof(struct fg_rt_ctx) == 256u);
         assert(NEW_ARRAY_END_RVA <= FG_RT_CTX_RVA);
         assert(FG_RT_CTX_RVA + sizeof(struct fg_rt_ctx) <= 0xdc87000u);
@@ -145,11 +145,20 @@ int main(void) {
         assert(vt_config_set_kv(&cfg, "fg_target_fps", "20") == 0 && cfg.fg_target_fps == 40u);
         assert(vt_config_set_kv(&cfg, "fg_target_fps", "200") == 0 && cfg.fg_target_fps == 120u);
         assert(vt_config_set_kv(&cfg, "fg_target_fps", "60") == 0 && cfg.fg_target_fps == 60u);
+        assert(vt_config_set_kv(&cfg, "fg_min_fps", "10") == 0 && cfg.fg_min_fps == 20u);
+        assert(vt_config_set_kv(&cfg, "fg_min_fps", "25") == 0 && cfg.fg_min_fps == 25u);
+        assert(vt_config_set_kv(&cfg, "fg_anti_ghost", "2") == 0 && cfg.fg_anti_ghost == 2u);
+        assert(vt_config_set_kv(&cfg, "fg_hud_guard", "1") == 0 && cfg.fg_hud_guard == 1u);
+        assert(vt_config_set_kv(&cfg, "fg_scene_cut", "2") == 0 && cfg.fg_scene_cut == 2u);
+        assert(vt_config_set_kv(&cfg, "fg_pacing", "1") == 0 && cfg.fg_pacing == 1u);
+        assert(vt_config_set_kv(&cfg, "fg_debug", "1") == 0 && cfg.fg_debug == 1u);
         assert(vt_config_set_kv(&cfg, "unknown_key", "1") == -1);
         assert(vt_config_save(&cfg, tmp_cfg) == 0);
         vt_config_defaults(&cfg2);
         assert(vt_config_load(&cfg2, tmp_cfg) == 0);
-        assert(cfg2.fg_mode == 3 && cfg2.fg_enhanced_hud == 1 && cfg2.fg_target_fps == 60u);
+        assert(cfg2.fg_mode == 3 && cfg2.fg_enhanced_hud == 1 && cfg2.fg_target_fps == 60u &&
+               cfg2.fg_min_fps == 25u && cfg2.fg_anti_ghost == 2u && cfg2.fg_hud_guard == 1u &&
+               cfg2.fg_scene_cut == 2u && cfg2.fg_pacing == 1u && cfg2.fg_debug == 1u);
         assert(cfg2.fps == cfg.fps && cfg2.refresh_hz == cfg.refresh_hz &&
                cfg2.drs == cfg.drs && cfg2.fg == cfg.fg && cfg2.lfc == cfg.lfc);
         remove(tmp_cfg);

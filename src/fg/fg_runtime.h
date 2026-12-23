@@ -51,16 +51,29 @@
 
 struct fg_rt_ctrl {
     uint32_t fg_paused;        /* +0x00: 0 = active, 1 = paused live (no restart) */
-    uint32_t atw_disabled;     /* +0x04: [0] = ATW off (1), [15:8] = fg_target_fps (0 = uncapped, 40..120) */
+    uint32_t atw_disabled;     /* +0x04: [0]=ATW off, [15:8]=fg_target_fps, [23:16]=fg_min_fps, [25:24]=fg_pacing */
     uint32_t fg_mode;          /* +0x08: 0 = Low-Latency (N+0.5), 1 = Smooth 2x, 2 = Smooth 3x, 3 = MOTION 2x */
-    uint32_t pp_flags;         /* +0x0c: [7:0]=sharp, [15:8]=depth_fx, [23:16]=dof_focus, [24]=reflex, [25]=motion, [26]=enhanced HUD */
+    uint32_t pp_flags;         /* +0x0c: [7:0]=sharp, [9:8]=depth_fx, [11:10]=anti_ghost, [13:12]=hud_guard,
+                                *        [15:14]=scene_cut, [23:16]=dof_focus, [24]=reflex,
+                                *        [25]=motion, [26]=enhanced_hud, [28:27]=fg_debug */
 };
 _Static_assert(sizeof(struct fg_rt_ctrl) == 16, "fg_rt_ctrl must be 16 bytes");
 
 #define FG_CTRL_ATW_OFF_BIT     0x01u
-#define FG_CTRL_PACK_ATW_CAP(atw_on, cap_fps) \
-    (((atw_on) ? 0u : FG_CTRL_ATW_OFF_BIT) | (((uint32_t)(cap_fps) & 0xffu) << 8))
-#define FG_CTRL_GET_CAP_FPS(word) (((uint32_t)(word) >> 8) & 0xffu)
+/* Host pre-encodes cap_us = (1e6/cap_fps) >> 7 (unit=128 us, fits 8b for 40..120 FPS)
+ * and min_us = (1e6/min_fps) >> 8 (unit=256 us, fits 8b for 20..50 FPS) so fg_runtime.c
+ * needs ZERO runtime divisions inside the 9216 B libc.prx blob! */
+#define FG_CTRL_ENC_CAP(fps)    ((fps) ? ((((1000000u / (uint32_t)(fps)) + 64u) >> 7) & 0xffu) : 0u)
+#define FG_CTRL_ENC_MIN(fps)    ((fps) ? ((((1000000u / (uint32_t)(fps)) + 128u) >> 8) & 0xffu) : 0u)
+#define FG_CTRL_PACK_ATW_WORD(atw_on, cap_fps, min_fps, pacing) \
+    (((atw_on) ? 0u : FG_CTRL_ATW_OFF_BIT) | \
+     (FG_CTRL_ENC_CAP(cap_fps) << 8) | \
+     (FG_CTRL_ENC_MIN(min_fps) << 16) | \
+     (((uint32_t)(pacing) & 0x3u) << 24))
+#define FG_CTRL_PACK_ATW_CAP(atw_on, cap_fps) FG_CTRL_PACK_ATW_WORD((atw_on), (cap_fps), 0u, 0u)
+#define FG_CTRL_GET_CAP_US(word)  ((((uint32_t)(word) >> 8) & 0xffu) << 7)
+#define FG_CTRL_GET_MIN_US(word)  ((((uint32_t)(word) >> 16) & 0xffu) << 8)
+#define FG_CTRL_GET_PACING(word)  (((uint32_t)(word) >> 24) & 0x3u)
 
 #define FG_CTX_MAGIC           0x47465647u /* 'GVFG' */
 #define FG_BUF_IDX_A           14      /* high VideoOut slot for FG mid frame (t=0.5 / 0.333) */
@@ -83,10 +96,25 @@ static inline uint32_t fg_swap_flags(const void *attr) {
     return FG_BUFFER_UNSUPPORTED;
 }
 
-/* Shader flags 19:21 apply only to the 2x midpoint, never the real
- * post-processing pass or either phase of Smooth 3x. Bit 3 selects a buffer. */
+/* Shader control word d[19] (desc_va+0xcc):
+ *   [1:0]   = phase (0=LL, 1=Smooth 2x, 2=Smooth 3x t=1/3, 3=Smooth 3x t=2/3)
+ *   [3:2]   = fg_anti_ghost (0=Balanced, 1=Strict, 2=Ultra Clean, 3=Fluid)
+ *   [5:4]   = fg_hud_guard  (0=Standard, 1=Enhanced Edge, 2=Aggressive Safe, 3=Minimal)
+ *   [7:6]   = fg_scene_cut  (0=OFF 1200px, 1=Balanced 320px, 2=Strict 180px)
+ *   [15:8]  = rcas_sharp (0..100)
+ *   [17:16] = depth_fx (0..2)
+ *   [18]    = real-frame RCAS/DoF passthrough (phase bit 2)
+ *   [19]    = MOTION 2x adaptive blend (midpoint pass only)
+ *   [20]    = Enhanced HUD stroke guard (fg_hud_guard==1 in any FG pass, or MOTION enhanced_hud)
+ *   [21]    = PQ HDR flag (MOTION midpoint pass when !sdr)
+ *   [23:22] = fg_debug (0=OFF, 1=Split-Screen Compare, 2=Guard/Motion Tint)
+ *   [31:24] = dof_focus (0..100) */
 static inline uint32_t fg_shader_flags(uint32_t phase, uint32_t pp, uint32_t sdr) {
-    uint32_t word = (phase & 3u) | ((phase & 4u) << 16) | ((pp << 8) & 0xff03ff00u);
+    uint32_t word = (phase & 3u)
+                  | ((phase & 4u) << 16)
+                  | ((pp << 8) & 0xff03ff00u)
+                  | ((pp >> 8) & 0x000000fcu)
+                  | ((pp >> 5) & 0x00c00000u);
     if ((phase & 7u) == 1u && (pp & (1u << 25)))
         word |= ((pp >> 6) & 0x180000u) | (sdr ? 0u : (1u << 21));
     return word;
@@ -118,33 +146,33 @@ struct fg_rt_syms {
     uint32_t inv_out_h_bits;   /* +0x8c: IEEE-754 bits of 1.0f / out_h */
     uint32_t half_out_w_bits;  /* +0x90: IEEE-754 bits of 0.5f * out_w */
     uint32_t half_out_h_bits;  /* +0x94: IEEE-754 bits of 0.5f * out_h */
-    uint32_t shader_size;      /* +0x98: PS5 Oberon gfx1013 shader size (<= 5264) */
+    uint32_t shader_size;      /* +0x98: PS5 Oberon gfx1013 shader size (<= 6000) */
     uint32_t tsc_khz;          /* +0x9c: CPU TSC frequency in kHz (for submit_tsc wait) */
-    uint8_t  shader_code[5264];/* +0x00a0..+0x152f: PS5 Oberon gfx1013 ISA binary */
-    /* +0x1530..+0x15f7 (200 B): 50-dword GFX10 MEC async compute PM4 template.
+    uint8_t  shader_code[6000];/* +0x00a0..+0x180f: PS5 Oberon gfx1013 ISA binary */
+    /* +0x1810..+0x18d7 (200 B): 50-dword GFX10 MEC async compute PM4 template.
      * Runtime patches 9 dynamic dwords per dispatch:
      *   [2]=sh_va>>8, [3]=sh_va>>40, [27]=desc_va lo, [28]=desc_va hi,
      *   [38]=out_w>>3, [39]=out_h>>3, [45]=fence_va lo, [46]=fence_va hi, [47]=seq. */
     uint32_t pm4_init[50];
-    /* +0x15f8..+0x169f (168 B): per-resolution shader descriptor d[2..15] table.
+    /* +0x18d8..+0x197f (168 B): per-resolution shader descriptor d[2..15] table.
      * Row 0 = 4K (3840x2160), Row 1 = 1440p (2560x1440), Row 2 = 1080p (1920x1080).
      * Elements [0..13] map to dt[34..47] (d[2..15]):
      *   [0]=1, [1]=out_w-1, [2]=out_h-1, [3]=0, [4]=(out_w*7)/38, [5]=(out_h*3)>>2,
      *   [6]=1.0f/out_w, [7]=1.0f/out_h, [8]=0.5f*out_w, [9]=0.5f*out_h (IEEE-754 bits),
      *   [10]=out_w, [11]=out_h, [12]=(out_w>>1)-24, [13]=(out_h>>1)-24. */
     uint32_t res_desc[3][14];
-    uint64_t fn_pad_read_state;/* +0x16a0: libScePad scePadReadState (for ATW) */
-    uint64_t fn_unreg_bufs;    /* +0x16a8: libSceVideoOut sceVideoOutUnregisterBuffers */
-    uint64_t fn_submit_dcb;    /* +0x16b0: libSceAgcDriver sceAgcDriverSubmitDcb */
-    uint64_t fn_dcb_set_flip;  /* +0x16b8: libSceAgc sceAgcDcbSetFlip */
+    uint64_t fn_pad_read_state;/* +0x1980: libScePad scePadReadState (for ATW) */
+    uint64_t fn_unreg_bufs;    /* +0x1988: libSceVideoOut sceVideoOutUnregisterBuffers */
+    uint64_t fn_submit_dcb;    /* +0x1990: libSceAgcDriver sceAgcDriverSubmitDcb */
+    uint64_t fn_dcb_set_flip;  /* +0x1998: libSceAgc sceAgcDcbSetFlip */
 };
-_Static_assert(sizeof(struct fg_rt_syms) == 5824, "fg_rt_syms must be 5824 bytes");
-_Static_assert(__builtin_offsetof(struct fg_rt_syms, pm4_init) == 0x1530u,
-               "pm4_init must be at +0x1530");
-_Static_assert(__builtin_offsetof(struct fg_rt_syms, res_desc) == 0x15f8u,
-               "res_desc must be at +0x15f8");
-_Static_assert(__builtin_offsetof(struct fg_rt_syms, fn_pad_read_state) == 0x16a0u,
-               "fn_pad_read_state must remain at +0x16a0");
+_Static_assert(sizeof(struct fg_rt_syms) == 6560, "fg_rt_syms must be 6560 bytes");
+_Static_assert(__builtin_offsetof(struct fg_rt_syms, pm4_init) == 0x1810u,
+               "pm4_init must be at +0x1810");
+_Static_assert(__builtin_offsetof(struct fg_rt_syms, res_desc) == 0x18d8u,
+               "res_desc must be at +0x18d8");
+_Static_assert(__builtin_offsetof(struct fg_rt_syms, fn_pad_read_state) == 0x1980u,
+               "fn_pad_read_state must remain at +0x1980");
 
 /* Host-side initializer macros for fg_rt_syms.pm4_init[50] & res_desc[3][14]. */
 #define FG_PM4_INIT_TABLE { \

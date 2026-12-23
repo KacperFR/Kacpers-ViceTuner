@@ -31,6 +31,12 @@ void vt_config_defaults(struct vt_config *cfg) {
     cfg->fg              = 0u;
     cfg->fg_mode         = 1u; /* default: Smooth bidirectional N-1 <-> N */
     cfg->fg_target_fps   = 0u; /* default: OFF (full 2x/3x multiplier) */
+    cfg->fg_min_fps      = 0u; /* default: OFF (no low-FPS auto-bypass) */
+    cfg->fg_anti_ghost   = 0u; /* default: Balanced */
+    cfg->fg_hud_guard    = 0u; /* default: Standard */
+    cfg->fg_scene_cut    = 0u; /* default: OFF (1200 px) */
+    cfg->fg_pacing       = 0u; /* default: Adaptive VRR */
+    cfg->fg_debug        = 0u; /* default: OFF */
     cfg->fg_enhanced_hud = 0u;
     cfg->fg_sharpness    = 0u; /* default: OFF */
     cfg->fg_depth_fx     = 0u; /* default: OFF */
@@ -104,6 +110,15 @@ void vt_config_clamp(struct vt_config *cfg) {
         if (cfg->fg_target_fps < 40u) cfg->fg_target_fps = 40u;
         if (cfg->fg_target_fps > 120u) cfg->fg_target_fps = 120u;
     }
+    if (cfg->fg_min_fps != 0u) {
+        if (cfg->fg_min_fps < 20u) cfg->fg_min_fps = 20u;
+        if (cfg->fg_min_fps > 50u) cfg->fg_min_fps = 50u;
+    }
+    if (cfg->fg_anti_ghost > 3u) cfg->fg_anti_ghost = 0u;
+    if (cfg->fg_hud_guard > 3u)  cfg->fg_hud_guard = 0u;
+    if (cfg->fg_scene_cut > 2u)  cfg->fg_scene_cut = 0u;
+    if (cfg->fg_pacing > 2u)     cfg->fg_pacing = 0u;
+    if (cfg->fg_debug > 2u)      cfg->fg_debug = 0u;
     cfg->fg_enhanced_hud = !!cfg->fg_enhanced_hud;
     if (cfg->fg_sharpness > 100u) cfg->fg_sharpness = 100u;
     if (cfg->fg_depth_fx > 2u)    cfg->fg_depth_fx = 0u;
@@ -221,6 +236,12 @@ int vt_config_set_kv(struct vt_config *cfg, const char *key, const char *val) {
     else if (strcmp(key, "fg") == 0 || strcmp(key, "fg_probe") == 0) cfg->fg = v;
     else if (strcmp(key, "fg_mode") == 0)         cfg->fg_mode = v;
     else if (strcmp(key, "fg_target_fps") == 0)   cfg->fg_target_fps = v;
+    else if (strcmp(key, "fg_min_fps") == 0)      cfg->fg_min_fps = v;
+    else if (strcmp(key, "fg_anti_ghost") == 0)   cfg->fg_anti_ghost = v;
+    else if (strcmp(key, "fg_hud_guard") == 0)    cfg->fg_hud_guard = v;
+    else if (strcmp(key, "fg_scene_cut") == 0)    cfg->fg_scene_cut = v;
+    else if (strcmp(key, "fg_pacing") == 0)       cfg->fg_pacing = v;
+    else if (strcmp(key, "fg_debug") == 0)        cfg->fg_debug = v;
     else if (strcmp(key, "fg_enhanced_hud") == 0)  cfg->fg_enhanced_hud = v;
     else if (strcmp(key, "fg_sharpness") == 0)    cfg->fg_sharpness = v;
     else if (strcmp(key, "fg_depth_fx") == 0)     cfg->fg_depth_fx = v;
@@ -312,6 +333,12 @@ int vt_config_save(const struct vt_config *cfg, const char *path) {
         "fg=%u\n"
         "fg_mode=%u\n"
         "fg_target_fps=%u\n"
+        "fg_min_fps=%u\n"
+        "fg_anti_ghost=%u\n"
+        "fg_hud_guard=%u\n"
+        "fg_scene_cut=%u\n"
+        "fg_pacing=%u\n"
+        "fg_debug=%u\n"
         "fg_enhanced_hud=%u\n"
         "fg_sharpness=%u\n"
         "fg_depth_fx=%u\n"
@@ -335,7 +362,9 @@ int vt_config_save(const struct vt_config *cfg, const char *path) {
         cfg->motion_blur, cfg->pro_highres, cfg->pro_rt_half, cfg->pro_taa2u,
         cfg->low_shadows, cfg->low_reflections, cfg->low_volumetric,
         cfg->lod_scale, cfg->low_bvh, cfg->base_highres,
-        cfg->close_fix, cfg->weather_fix, cfg->fg, cfg->fg_mode, cfg->fg_target_fps, cfg->fg_enhanced_hud,
+        cfg->close_fix, cfg->weather_fix, cfg->fg, cfg->fg_mode, cfg->fg_target_fps,
+        cfg->fg_min_fps, cfg->fg_anti_ghost, cfg->fg_hud_guard, cfg->fg_scene_cut,
+        cfg->fg_pacing, cfg->fg_debug, cfg->fg_enhanced_hud,
         cfg->fg_sharpness, cfg->fg_depth_fx, cfg->fg_dof_focus, cfg->reflex, cfg->atw, cfg->lfc, cfg->shortcuts,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs,
         cfg->lod_lock, cfg->sky_fix, cfg->quality_lock,
@@ -376,7 +405,9 @@ int vt_config_to_json(const struct vt_config *cfg, char *buf, size_t cap) {
         "\"pro_highres\":%u,\"base_highres\":%u,\"pro_rt_half\":%u,\"pro_taa2u\":%u,"
         "\"low_shadows\":%u,\"low_reflections\":%u,\"low_volumetric\":%u,"
         "\"lod_scale\":%u,\"low_bvh\":%u,\"motion_blur\":%u,\"close_fix\":%u,"
-        "\"weather_fix\":%u,\"fg\":%u,\"fg_mode\":%u,\"fg_enhanced_hud\":%u,\"fg_target_fps\":%u,\"fg_sharpness\":%u,\"fg_depth_fx\":%u,\"fg_dof_focus\":%u,\"reflex\":%u,\"atw\":%u,\"lfc\":%u,\"shortcuts\":%u,"
+        "\"weather_fix\":%u,\"fg\":%u,\"fg_mode\":%u,\"fg_enhanced_hud\":%u,\"fg_target_fps\":%u,"
+        "\"fg_min_fps\":%u,\"fg_anti_ghost\":%u,\"fg_hud_guard\":%u,\"fg_scene_cut\":%u,\"fg_pacing\":%u,\"fg_debug\":%u,"
+        "\"fg_sharpness\":%u,\"fg_depth_fx\":%u,\"fg_dof_focus\":%u,\"reflex\":%u,\"atw\":%u,\"lfc\":%u,\"shortcuts\":%u,"
         "\"web_port\":%u,\"preset\":%u,\"auto_fps\":%u,\"drs\":%u,"
         "\"lod_lock\":%u,\"sky_fix\":%u,\"quality_lock\":%u,"
         "\"no_vignette\":%u,\"no_grain\":%u,\"no_ca\":%u,\"no_lens_dist\":%u}",
@@ -385,6 +416,7 @@ int vt_config_to_json(const struct vt_config *cfg, char *buf, size_t cap) {
         cfg->low_shadows, cfg->low_reflections, cfg->low_volumetric,
         cfg->lod_scale, cfg->low_bvh, cfg->motion_blur, cfg->close_fix,
         cfg->weather_fix, cfg->fg, cfg->fg_mode, cfg->fg_enhanced_hud, cfg->fg_target_fps,
+        cfg->fg_min_fps, cfg->fg_anti_ghost, cfg->fg_hud_guard, cfg->fg_scene_cut, cfg->fg_pacing, cfg->fg_debug,
         cfg->fg_sharpness, cfg->fg_depth_fx, cfg->fg_dof_focus, cfg->reflex, cfg->atw, cfg->lfc, cfg->shortcuts,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs,
         cfg->lod_lock, cfg->sky_fix, cfg->quality_lock,
@@ -434,6 +466,10 @@ uint32_t vt_check_compat(const struct vt_config *cfg, int is_pro,
     if (cfg->pro_highres && cfg->res_pct > 90u && cfg->output_res == 0u) {
         flags |= VT_COMPAT_PRO_100_OOM;
         APPEND_WARN("res_pct>90 with pro_highres leaves minimal main pool (OOM risk; <=90% recommended)");
+    }
+    if (cfg->fg && cfg->fg_min_fps > 0u && cfg->fg_target_fps > 0u && cfg->fg_min_fps >= cfg->fg_target_fps) {
+        flags |= VT_COMPAT_FG_MIN_EXCEEDS;
+        APPEND_WARN("fg_min_fps >= fg_target_fps disables FG below target; lower fg_min_fps");
     }
 #undef APPEND_WARN
     return flags;

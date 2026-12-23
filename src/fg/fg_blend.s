@@ -78,8 +78,14 @@ fg_blend_main:
      * Sample two pixels away along each axis inside the same 8x8 tile.
      * XOR keeps both taps in bounds for every supported resolution.
      * A stable edge marks only this pixel static, never its whole box. */
+    /* Enhanced HUD stroke test: enabled when bit 20 (MOTION enhanced_hud) OR
+     * fg_hud_guard (bits [5:4]) == 1 (Enhanced Edge in ANY FrameGen mode!). */
+    s_bfe_u32 s40, s41, 0x20004
+    s_cmp_eq_u32 s40, 1
+    s_cbranch_scc1 .Lstroke_run
     s_bitcmp1_b32 s41, 20
     s_cbranch_scc0 .Lstroke_done
+.Lstroke_run:
     s_mov_b32 s54, 0                   /* replace minimap box with stroke test */
     s_lshr_b32 s40, s52, 2
     v_cmp_gt_u32 vcc, s40, v3
@@ -237,15 +243,21 @@ fg_blend_main:
     v_mul_f32 v8, v8, v6
     v_mul_f32 v9, v9, v7
 
-    /* Reject RAGE -10000 sentinels & single-component NaN (> 1200 px); full-stick 4K pans exceed 400 px half-frame */
+    /* Reject RAGE -10000 sentinels, NaN, and Scene-Cut / Whip-Pan spikes:
+     * fg_scene_cut (bits [7:6] of s41): 0 = 1200 px (Stock), 1 = 320 px (Balanced), 2 = 180 px (Strict). */
     s_waitcnt lgkmcnt(0)
     v_and_b32 v10, s44, v8
     v_and_b32 v11, s44, v9
-    s_mov_b32 s40, 0x44960000           /* 1200.0 px max valid pan displacement */
+    s_bfe_u32 s43, s41, 0x20006         /* fg_scene_cut (0..2) */
+    s_mov_b32 s40, 0x44960000           /* 1200.0 px Stock */
+    s_cmp_eq_u32 s43, 1
+    s_cselect_b32 s40, 0x43a00000, s40  /* 320.0 px Balanced Scene-Cut Guard */
+    s_cmp_ge_u32 s43, 2
+    s_cselect_b32 s40, 0x43340000, s40  /* 180.0 px Strict Scene-Cut Guard */
     v_mov_b32 v14, 0
-    v_cmp_nge_f32 vcc, s40, v10         /* true if |dx| > 1200.0 or NaN */
-    v_cmp_nge_f32_e64 s[46:47], s40, v11 /* true if |dy| > 1200.0 or NaN */
-    s_or_b64 vcc, vcc, s[46:47]         /* reject if either axis > 1200.0 or NaN */
+    v_cmp_nge_f32 vcc, s40, v10         /* true if |dx| > max_mv or NaN */
+    v_cmp_nge_f32_e64 s[46:47], s40, v11 /* true if |dy| > max_mv or NaN */
+    s_or_b64 vcc, vcc, s[46:47]         /* reject if either axis > max_mv or NaN */
     v_cndmask_b32 v8, v8, v14, vcc
     v_cndmask_b32 v9, v9, v14, vcc
 
@@ -262,10 +274,18 @@ fg_blend_main:
     v_cndmask_b32_e64 v9, v9, v11, s[46:47]
 .Lno_atw:
 
-    /* Lock static HUD/UI pixels (0.006 globally so slow camera pans & dark asphalt stay 100%
-     * smooth (#96), and 0.022 in the top 12.5% prompt strip + bright bottom 12.5% subtitle text)
-     * plus minimap corner & center reticle. Repurpose dead hud_top_y (s53) for bot_y = max_y - top_y. */
+    /* Lock static HUD/UI pixels with selectable HUD Protection Level (fg_hud_guard bits [5:4]):
+     *   0 = Standard (0.006 global, 0.022 top/bot, minimap + reticle)
+     *   1 = Enhanced Edge (pixel-level stroke test enabled in ALL modes via bit 20)
+     *   2 = Aggressive Safe (0.015 global, 0.040 top/bot, minimap + reticle)
+     *   3 = Minimal / No-HUD (disables minimap corner box & center reticle lock) */
+    s_bfe_u32 s40, s41, 0x20004         /* fg_hud_guard (0..3) */
     s_mov_b32 s45, 0x3bc49ba6           /* 0.006 global static threshold */
+    s_cmp_eq_u32 s40, 2
+    s_cselect_b32 s45, 0x3c75c28f, s45  /* 0.015 Aggressive Safe global threshold */
+    s_cmp_eq_u32 s40, 3
+    s_cselect_b32 s54, 0, s54           /* Minimal/No-HUD: disable minimap box */
+    s_cselect_b32 s62, 0xffff, s62      /* Minimal/No-HUD: disable reticle lock */
     v_cmp_gt_f32 vcc, s45, v27
     s_lshr_b32 s43, s52, 3              /* top_y = max_y >> 3 (top 12.5% prompt/wanted strip) */
     s_sub_u32  s53, s52, s43            /* bot_y = max_y - top_y (bottom 12.5% subtitle strip) */
@@ -274,7 +294,9 @@ fg_blend_main:
     s_and_b64 s[48:49], s[48:49], s[50:51]
     v_cmp_gt_u32_e64 s[50:51], s43, v3  /* py < top_y (top 12.5%) */
     s_or_b64 s[48:49], s[48:49], s[50:51]
+    s_cmp_eq_u32 s40, 2
     s_mov_b32 s40, 0x3cb43958           /* 0.022 top 12.5% / bright bottom 12.5% HUD threshold */
+    s_cselect_b32 s40, 0x3d23d70a, s40  /* 0.040 Aggressive Safe strip threshold */
     v_cmp_gt_f32_e64 s[46:47], s40, v27 /* diff_p < 0.022 */
     s_and_b64 s[46:47], s[46:47], s[48:49]
     s_or_b64 vcc, vcc, s[46:47]
@@ -483,6 +505,18 @@ fg_blend_main:
     v_add_f32 v25, 0x3d8f5c29, v25
     v_add_f32 v25, v31, v25             /* + pan_relax (up to +0.08 on fast pans) */
     v_min_f32 v25, 0x3e3851ec, v25
+    /* Anti-Ghosting Strength (fg_anti_ghost bits [3:2] of desc_va+0xcc) on Low-Latency path */
+    s_load_dword s40, s[0:1], 0xcc glc dlc
+    s_waitcnt lgkmcnt(0)
+    s_bfe_u32 s43, s40, 0x20002
+    s_mov_b32 s40, 1.0
+    s_cmp_eq_u32 s43, 1
+    s_cselect_b32 s40, 0x3f266666, s40  /* 0.65x Strict */
+    s_cmp_eq_u32 s43, 2
+    s_cselect_b32 s40, 0x3eb33333, s40  /* 0.35x Ultra Clean */
+    s_cmp_eq_u32 s43, 3
+    s_cselect_b32 s40, 0x3fb33333, s40  /* 1.40x Fluid */
+    v_mul_f32 v25, s40, v25
     v_cmp_ge_f32_e64 s[46:47], v25, v24
     s_and_b64 vcc, vcc, s[46:47]
     s_mov_b32 s40, -4.0           /* -4.0f (Temporal Validation) */
@@ -881,6 +915,19 @@ fg_blend_main:
     s_cselect_b32 s43, s40, s43
     v_mov_b32 v30, s43
     v_cndmask_b32_e64 v29, v29, v30, s[46:47]
+    /* Anti-Ghosting Strength (fg_anti_ghost bits [3:2] of desc_va+0xcc):
+     * scales color-match tolerance across Smooth 2x, Smooth 3x, and MOTION 2x. */
+    s_load_dword s40, s[0:1], 0xcc glc dlc
+    s_waitcnt lgkmcnt(0)
+    s_bfe_u32 s43, s40, 0x20002
+    s_mov_b32 s40, 1.0
+    s_cmp_eq_u32 s43, 1
+    s_cselect_b32 s40, 0x3f266666, s40  /* 0.65x Strict */
+    s_cmp_eq_u32 s43, 2
+    s_cselect_b32 s40, 0x3eb33333, s40  /* 0.35x Ultra Clean */
+    s_cmp_eq_u32 s43, 3
+    s_cselect_b32 s40, 0x3fb33333, s40  /* 1.40x Fluid */
+    v_mul_f32 v29, s40, v29
     s_bitcmp1_b32 s41, 19
     s_cbranch_scc0 .Lsmooth_threshold
     /* MOTION: smoothly bias disagreeing endpoints toward the newer one.
@@ -1270,6 +1317,46 @@ fg_blend_main:
     v_fma_f32 v18, v13, v22, v18
 
 .Lstore_final:
+    /* Live FG Debug / Comparison Overlay (bits [23:22] of s41):
+     *   0 = OFF (zero cost)
+     *   1 = Split-Screen Compare (Left = native curr(p), Cyan 2px divider, Right = FG + Post-FX)
+     *   2 = Motion / Guard Visualizer (Green tint = FG warped pixel, Magenta tint = protected native) */
+    s_bfe_u32 s40, s41, 0x20016
+    s_cmp_eq_u32 s40, 0
+    s_cbranch_scc1 .Ldo_image_store
+    s_cmp_eq_u32 s40, 1
+    s_cbranch_scc0 .Ldbg_guard_tint
+    s_add_u32 s43, s39, 1
+    s_lshr_b32 s43, s43, 1              /* half_w = out_w / 2 */
+    v_cmp_lt_u32 vcc, v2, s43           /* left side: px < half_w */
+    s_cbranch_vccz .Ldbg_split_line
+    image_load v[20:22], v[2:3], s[4:11] dmask:0x7 dim:SQ_RSRC_IMG_2D glc dlc
+    s_waitcnt vmcnt(0)
+    v_cndmask_b32 v16, v16, v20, vcc
+    v_cndmask_b32 v17, v17, v21, vcc
+    v_cndmask_b32 v18, v18, v22, vcc
+.Ldbg_split_line:
+    v_sub_nc_u32 v20, v2, s43
+    v_cmp_lt_u32 vcc, v20, 2            /* 2-pixel divider at px == half_w..half_w+1 */
+    v_cndmask_b32 v16, v16, 0, vcc
+    v_cndmask_b32 v17, v17, 1.0, vcc
+    v_cndmask_b32 v18, v18, 1.0, vcc
+    s_branch .Ldo_image_store
+.Ldbg_guard_tint:
+    v_xor_b32 v20, v0, v2
+    v_xor_b32 v21, v1, v3
+    v_or_b32  v20, v20, v21
+    v_cmp_ne_u32 vcc, v20, 0            /* true if pixel was warped by FG */
+    v_add_f32 v21, 0x3e3851ec, v17      /* +0.18 green on FG warped */
+    v_min_f32 v21, 1.0, v21
+    v_add_f32 v20, 0x3e0f5c29, v16      /* +0.14 red on protected native */
+    v_min_f32 v20, 1.0, v20
+    v_add_f32 v22, 0x3e0f5c29, v18      /* +0.14 blue on protected native */
+    v_min_f32 v22, 1.0, v22
+    v_cndmask_b32 v16, v20, v16, vcc
+    v_cndmask_b32 v17, v17, v21, vcc
+    v_cndmask_b32 v18, v22, v18, vcc
+.Ldo_image_store:
     s_waitcnt lgkmcnt(0)
     image_store v[16:19], v[2:3], s[20:27] dmask:0xf dim:SQ_RSRC_IMG_2D glc slc
     s_endpgm

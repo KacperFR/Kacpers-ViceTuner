@@ -183,49 +183,74 @@ static inline uint32_t fg_sched_select_frame_us(uint32_t base_frame_us,
     return frame_us;
 }
 
-/* Adaptive FG output FPS cap (Bresenham fractional accumulator).
- * Given real-frame interval real_us (us), desired output cap cap_fps
- * (0 = uncapped, 40..120), and max FG frames per real frame (1 for 2x, 2 for 3x),
- * returns how many FG frames (0..max_gen) to generate so average output FPS
- * tracks min(real_fps * (1 + max_gen), cap_fps). */
-static inline uint32_t fg_sched_cap_frames(uint32_t *acc, uint32_t real_us,
-                                           uint32_t cap_fps, uint32_t max_gen) {
-    if (cap_fps == 0u || max_gen == 0u)
-        return max_gen;
-    uint32_t cap_us = (1000000u + (cap_fps >> 1)) / cap_fps;
-    if (real_us <= cap_us) {
+/* Adaptive FG output FPS cap + Auto-Bypass minimum base FPS floor.
+ * - min_fps (0 = off, 20..50): if real FPS drops below min_fps (real_us > 1e6/min_fps),
+ *   immediately bypasses FG (returns 0, resets accumulator) so GPU load drops and the
+ *   game recovers smoothly without compounding stutters.
+ * - cap_fps (0 = uncapped, 40..120): Bresenham fractional accumulator emitting only
+ *   the FG frames needed so average output FPS == min(real_fps * (1 + max_gen), cap_fps). */
+/* Division-free adaptive FG output FPS cap + Auto-Bypass minimum base FPS floor
+ * operating directly on microsecond thresholds (cap_us, min_us; 0 = disabled). */
+static inline uint32_t fg_sched_cap_us(uint32_t *acc, uint32_t real_us,
+                                       uint32_t cap_us, uint32_t min_us,
+                                       uint32_t max_gen) {
+    if (min_us && real_us > min_us) {
         *acc = 0u;
         return 0u;
     }
-    uint32_t a = *acc + (real_us - cap_us);
-    uint32_t gen = 0u;
-    while (gen < max_gen && a >= cap_us) {
-        a -= cap_us;
-        gen++;
+    if (!cap_us)
+        return max_gen;
+    uint32_t gen = 0u, a = 0u;
+    if (real_us > cap_us) {
+        a = *acc + (real_us - cap_us);
+        while (gen < max_gen && a >= cap_us) {
+            a -= cap_us;
+            gen++;
+        }
+        if (a >= cap_us)
+            a = cap_us - 1u;
     }
-    if (a >= cap_us)
-        a = cap_us - 1u;
     *acc = a;
     return gen;
 }
 
-/* Update Smooth 2x/3x pacing period from real GPU EOP readiness without
- * feeding pace_smooth_slot's own sleep duration back into a runaway ratchet:
- *   - When GPU was already finished on wakeup (eop_waited == 0), smoothly decay
- *     back toward base_us so full target FPS recovers immediately after load clears.
- *   - When GPU genuinely stalled pace_smooth_slot (eop_waited != 0), track the
- *     measured EOP-to-EOP delivery period dt_eop clamped to [base_us, 40000]. */
-static inline uint32_t fg_sched_smooth_update(uint32_t cur_us, uint32_t base_us,
-                                              int eop_waited, uint32_t dt_eop) {
+static inline uint32_t fg_sched_cap_frames_ex(uint32_t *acc, uint32_t real_us,
+                                              uint32_t cap_fps, uint32_t min_fps,
+                                              uint32_t max_gen) {
+    uint32_t cap_us = cap_fps ? ((1000000u + (cap_fps >> 1)) / cap_fps) : 0u;
+    uint32_t min_us = min_fps ? (1000000u / min_fps) : 0u;
+    return fg_sched_cap_us(acc, real_us, cap_us, min_us, max_gen);
+}
+
+static inline uint32_t fg_sched_cap_frames(uint32_t *acc, uint32_t real_us,
+                                           uint32_t cap_fps, uint32_t max_gen) {
+    return fg_sched_cap_frames_ex(acc, real_us, cap_fps, 0u, max_gen);
+}
+
+/* Update Smooth 2x/3x pacing period from real GPU EOP readiness with selectable
+ * pacing damping:
+ *   pacing == 0: Adaptive / Balanced (EMA 3/4, tracks VRR & GPU load smoothly)
+ *   pacing == 1: Strict Stable / Anti-Judder (EMA 7/8, ignores spikes >= 38 ms)
+ *   pacing == 2: Snappy / Fast Recovery (EMA 1/2, snaps back to full FPS quickly) */
+static inline uint32_t fg_sched_smooth_update_ex(uint32_t cur_us, uint32_t base_us,
+                                                 int eop_waited, uint32_t dt_eop,
+                                                 uint32_t pacing) {
     uint32_t target = base_us;
+    uint32_t max_dt = 42000u - ((pacing & 1u) << 12);
     if (cur_us < base_us || cur_us > 40000u)
         cur_us = base_us;
     if (eop_waited) {
-        if (dt_eop <= base_us || dt_eop >= 42000u)
+        if (dt_eop <= base_us || dt_eop >= max_dt)
             return cur_us;
         target = (dt_eop > 40000u) ? 40000u : dt_eop;
     }
-    return (cur_us * 3u + target) >> 2;
+    uint32_t sh = 2u + (pacing & 1u) - (pacing >> 1);
+    return cur_us + (uint32_t)((int32_t)(target - cur_us) >> sh);
+}
+
+static inline uint32_t fg_sched_smooth_update(uint32_t cur_us, uint32_t base_us,
+                                              int eop_waited, uint32_t dt_eop) {
+    return fg_sched_smooth_update_ex(cur_us, base_us, eop_waited, dt_eop, 0u);
 }
 
 static inline int32_t fg_atw_clampi(int32_t v, int32_t lo, int32_t hi) {
