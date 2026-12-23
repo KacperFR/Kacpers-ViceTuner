@@ -5,15 +5,32 @@
 <p align="center">
   <a href="https://github.com/KacperFR/Kacpers-ViceTuner/releases/latest"><img src="https://img.shields.io/github/v/release/KacperFR/Kacpers-ViceTuner?style=flat-square&color=ff3b9a&label=version" alt="Latest Version" /></a>
   <a href="https://github.com/KacperFR/Kacpers-ViceTuner/releases"><img src="https://img.shields.io/github/downloads/KacperFR/Kacpers-ViceTuner/total?style=flat-square&color=ff8a2b&label=downloads" alt="Total Downloads" /></a>
+  <img src="https://img.shields.io/badge/Edition-Pro%20FrameGen%20Custom-ff3b9a?style=flat-square" alt="Pro FrameGen Custom Edition" />
   <img src="https://img.shields.io/badge/PS5%20Base%2FSlim%2FPro-14.23%20%2F%20ElNino-22d3ee?style=flat-square" alt="PS5 Base/Slim/Pro 14.23 / ElNino" />
   <a href="https://github.com/KacperFR/Kacpers-ViceTuner/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/KacperFR/Kacpers-ViceTuner/build.yml?branch=main&style=flat-square&label=build%20%26%20tests" alt="Build and Tests" /></a>
 </p>
 
-# Kacpers ViceTuner *(PS5 14.23 / ElNino Edition)*
+# Kacpers ViceTuner — Upgraded Custom Edition *(Pro FrameGen & PS5 14.23 / ElNino)*
 
-**Author / Maintainer:** **[Kacper (@KacperFR)](https://github.com/KacperFR)** *(forked & ported from [HSgod/ViceTuner](https://github.com/HSgod/ViceTuner) under GPL-3.0)*
+> **A heavily upgraded custom edition of ViceTuner built for near-perfect, ultra-stable PS5 Frame Generation — plus full PS5 FW 14.23 (`BreadJS/elnino`) support.**
 
-An all-in-one `.elf` runtime payload for jailbroken **PlayStation 5** & **PS5 Pro** consoles (including **FW 14.00–14.23 via [BreadJS/elnino](https://github.com/BreadJS/elnino)**) combining the **GTA VI FPS Unlocker**, native **PS5 GPU Frame Generation with Adaptive FG Output FPS Cap (`fg_target_fps`) & VRR LFC**, **120 Hz auto-negotiation**, **PS5 ReShade**, **Live Camera FOV & 21:9/32:9 Ultrawide**, **Anti-Downgrade toggles**, **Dynamic Weather**, and an embedded **Web UI (`http://<PS5-IP>:6160`)**—all in a single payload, without modifying any game files on disk.
+**Author / Maintainer:** **[Kacper (@KacperFR)](https://github.com/KacperFR)** *(upgraded custom fork of [HSgod/ViceTuner](https://github.com/HSgod/ViceTuner) under GPL-3.0)*
+
+**Kacpers ViceTuner** takes everything from the original ViceTuner and upgrades the native PS5 Oberon (`gfx1013`) Frame Generation engine, frame pacer, and Web UI to deliver **almost perfect, rock-solid Frame Generation** with live anti-ghosting, universal HUD protection, scene-cut stability guards, adaptive output FPS capping, automatic dip bypass, selectable pacing damping, and a built-in GPU split-screen comparison overlay—all packed into a single `.elf` payload for jailbroken **PS5** & **PS5 Pro** consoles (including **FW 14.00–14.23 via [BreadJS/elnino](https://github.com/BreadJS/elnino)**), without modifying any game files on disk.
+
+### Why Kacpers ViceTuner vs. Original ViceTuner?
+
+| Upgrade | Original ViceTuner | **Kacpers ViceTuner `v2.5.0` (Pro FG)** |
+|---|---|---|
+| **PS5 FW 14.23 (`BreadJS/elnino`)** | Not supported | **Full support** (`crt1.o` 14.23 offsets + DMAP `vm_pmap` & `ptwalk_read` fallback) |
+| **Adaptive FG Output FPS Cap (`fg_target_fps`)** | Fixed 2x / 3x only (45 FPS -> 90 FPS) | **Exact target cap** (`48/60/72/80/90/100/120` — e.g. 45 real FPS + 2x + Cap 60 = **locked 60 FPS**) |
+| **Auto-Bypass Base FPS Floor (`fg_min_fps`)** | None (stutters compound on dips) | **Automatic bypass** below `20–40` real FPS so heavy scenes stay smooth |
+| **Live GPU Anti-Ghosting (`fg_anti_ghost`)** | Fixed shader thresholds | **4 live GPU profiles** (`Balanced`, `Strict`, `Ultra Clean`, `Fluid`) across every FG mode |
+| **Universal HUD Protection (`fg_hud_guard`)** | Enhanced HUD in MOTION 2x only | **4 live levels** (`Standard`, `Enhanced Edge` in **all** FG modes, `Aggressive Safe`, `Minimal / No-HUD`) |
+| **Scene-Cut & Fast-Pan Guard (`fg_scene_cut`)** | Fixed 1200 px MV limit | **Live MV spike clamping** (`OFF / 1200 px`, `Balanced / 320 px`, `Strict / 180 px`) — no cut flashes or whip-pan smear |
+| **Pacing Stability Mode (`fg_pacing`)** | Single EMA pacing curve | **3 live modes** (`Adaptive` VRR, `Strict Stable` anti-judder for fixed-Hz TVs, `Snappy` fast recovery) |
+| **Live Split-Screen & Guard Debug (`fg_debug`)** | None | **Real-time GPU Split-Screen** (Native vs FG) + **Motion/Guard Tint** visualizer |
+| **Web UI & 1-Click Presets (`:6160`)** | Standard UI | **Upgraded Miami-Neon Pro UI**, live FG Engine Status bar & **Adaptive 60 Cap / 40→80 Clean FG / Zero-Lag Action** presets |
 
 ### What's New in Kacpers ViceTuner v2.5.0 (Pro FrameGen Edition)
 * **Full PS5 FW 14.23 (`BreadJS/elnino`) Support:** Rebuilds `ps5-payload-sdk`'s `crt1.o` from commit `dfcd88c` (adding `14.23` / `14.40` / `14.42` kernel offsets and `kernel_procio`/`rtld` fixes), probes `vm_pmap + 0x20` (`0x308` on 14.23) first in DMAP `ptwalk`, and adds a DMAP `ptwalk_read()` fallback.
@@ -55,8 +72,8 @@ An all-in-one `.elf` runtime payload for jailbroken **PlayStation 5** & **PS5 Pr
 
 ## Usage
 
-1. Send `ViceTuner_v*.elf` to your PS5 via **PS5 Payload Manager** (PLDMGR), `etaHEN`, or `elfldr` (port `9021`).
-2. A PS5 notification appears with your Web UI address: **`ViceTuner v2.4.1` / `Ready at http://<PS5-IP>:6160`**.
+1. Send `KacpersViceTuner_v*.elf` to your PS5 via **PS5 Payload Manager** (PLDMGR), `etaHEN`, or `elfldr` (port `9021`).
+2. A PS5 notification appears with your Web UI address: **`Kacpers ViceTuner v2.5.0` / `Ready at http://<PS5-IP>:6160`**.
 3. Open `http://<PS5-IP>:6160` on your phone, PC, or PS5 browser (`http://127.0.0.1:6160`) to pick a 1-click preset (**Quick** tab) or adjust boot options (**Tuning** tab) before launching GTAVI *(or edit `/data/vicetuner/config.txt` directly)*.
 4. Launch **GTAVI** *(start the payload **before** launching the game so 120 Hz negotiation, Frame Generation, `TAA2U`/`PSSR` scaling, and boot quality tweaks apply before init)*.
 5. Use the **Quick**, **Tuning**, **Visuals**, and **System** tabs live in-game—most options apply instantly without restarting. Sending the payload again automatically replaces any running daemon instance.
@@ -137,7 +154,7 @@ Every code push automatically runs host unit tests and builds the payload via `.
 
 ## Credits
 
-* **[Kacper (@KacperFR)](https://github.com/KacperFR)** — author & maintainer of **Kacpers ViceTuner** (PS5 14.23 / `BreadJS/elnino` port, DMAP `ptwalk_read` fallback, and Adaptive FG Output FPS Cap `fg_target_fps`).
+* **[Kacper (@KacperFR)](https://github.com/KacperFR)** — author & maintainer of **Kacpers ViceTuner** (PS5 14.23 / `BreadJS/elnino` port, DMAP `ptwalk_read` fallback, Adaptive FG Output FPS Cap `fg_target_fps`, Auto-Bypass Floor `fg_min_fps`, Live GPU Anti-Ghosting, Universal HUD Guard, Scene-Cut Guard, Pacing Stability Modes, Split-Screen Compare & Guard Visualizer, and Pro FG Web UI).
 * **[HSgod](https://github.com/HSgod/ViceTuner)** — original creator of **ViceTuner** (GTA VI FPS Unlocker, FrameGen, Web UI, ReShade & live tuner).
 * **[armanate](https://github.com/armanate/rdr2-60fps-runtime-patcher)** — runtime payload architecture, process/context verification, and DMAP page-table write logic.
 * **[OverkillLabs3](https://github.com/OverkillLabs3)** — `pro_highres` PS5 Pro heap expansion, even render-resolution rounding (`compute_resolution`), resolution unit tests ([PR #16](https://github.com/HSgod/ViceTuner/pull/16)), and full mapping of all 108 `fwGraphicsSettings` / `fwAdvancedGraphicsSettings` offsets & runtime globals ([Issue #20](https://github.com/HSgod/ViceTuner/issues/20)).
