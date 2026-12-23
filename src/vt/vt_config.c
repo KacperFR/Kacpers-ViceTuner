@@ -376,7 +376,7 @@ int vt_config_to_json(const struct vt_config *cfg, char *buf, size_t cap) {
         "\"pro_highres\":%u,\"base_highres\":%u,\"pro_rt_half\":%u,\"pro_taa2u\":%u,"
         "\"low_shadows\":%u,\"low_reflections\":%u,\"low_volumetric\":%u,"
         "\"lod_scale\":%u,\"low_bvh\":%u,\"motion_blur\":%u,\"close_fix\":%u,"
-        "\"weather_fix\":%u,\"fg\":%u,\"fg_mode\":%u,\"fg_target_fps\":%u,\"fg_enhanced_hud\":%u,\"fg_sharpness\":%u,\"fg_depth_fx\":%u,\"fg_dof_focus\":%u,\"reflex\":%u,\"atw\":%u,\"lfc\":%u,\"shortcuts\":%u,"
+        "\"weather_fix\":%u,\"fg\":%u,\"fg_mode\":%u,\"fg_enhanced_hud\":%u,\"fg_target_fps\":%u,\"fg_sharpness\":%u,\"fg_depth_fx\":%u,\"fg_dof_focus\":%u,\"reflex\":%u,\"atw\":%u,\"lfc\":%u,\"shortcuts\":%u,"
         "\"web_port\":%u,\"preset\":%u,\"auto_fps\":%u,\"drs\":%u,"
         "\"lod_lock\":%u,\"sky_fix\":%u,\"quality_lock\":%u,"
         "\"no_vignette\":%u,\"no_grain\":%u,\"no_ca\":%u,\"no_lens_dist\":%u}",
@@ -384,7 +384,7 @@ int vt_config_to_json(const struct vt_config *cfg, char *buf, size_t cap) {
         cfg->pro_highres, cfg->base_highres, cfg->pro_rt_half, cfg->pro_taa2u,
         cfg->low_shadows, cfg->low_reflections, cfg->low_volumetric,
         cfg->lod_scale, cfg->low_bvh, cfg->motion_blur, cfg->close_fix,
-        cfg->weather_fix, cfg->fg, cfg->fg_mode, cfg->fg_target_fps, cfg->fg_enhanced_hud,
+        cfg->weather_fix, cfg->fg, cfg->fg_mode, cfg->fg_enhanced_hud, cfg->fg_target_fps,
         cfg->fg_sharpness, cfg->fg_depth_fx, cfg->fg_dof_focus, cfg->reflex, cfg->atw, cfg->lfc, cfg->shortcuts,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs,
         cfg->lod_lock, cfg->sky_fix, cfg->quality_lock,
