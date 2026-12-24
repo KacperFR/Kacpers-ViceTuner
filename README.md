@@ -35,7 +35,7 @@
 > | Your GTA VI copy on PS5 14.23 | Works? | Why? |
 > |---|---|---|
 > | **Normal PSN / Retail Disc / Official `.pkg`** *(encrypted retail eboot)* | ❌ **NO** | Hypervisor XOM locks the game code. Impossible on 14.23 without a hypervisor exploit. |
-> | **Decrypted / FSELF build** *(unencrypted eboot, e.g. decrypted dump)* | ✅ **YES** | No XOM lock on the game code, so ViceTuner can read and patch it cleanly! |
+> | **Decrypted /.FPKG /FSELF build** *(unencrypted eboot, e.g. decrypted dump)* | ✅ **YES** | No XOM lock on the game code, so ViceTuner can read and patch it cleanly! |
 >
 > **TL;DR:** If you bought GTA VI normally from PSN and you are on **PS5 14.23**, **ViceTuner cannot patch it** until a hypervisor exploit exists for 14.23 (or unless you run a **decrypted FSELF** copy). **Please do not open an issue for `XOM execute-only` on retail PSN copies — it is a PS5 hardware/hypervisor limitation on 14.23, not a bug in ViceTuner!**
 
