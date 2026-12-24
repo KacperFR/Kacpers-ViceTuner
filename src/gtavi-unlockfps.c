@@ -56,7 +56,7 @@ extern int vt_bridge_pause120_active(void);
 static inline int vt_bridge_pause120_active(void) { return 0; }
 #endif
 
-#define TOOL_VERSION "2.5.0"
+#define TOOL_VERSION "2.5.1"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -201,21 +201,57 @@ static int aob_find_in_buf(const uint8_t *buf, size_t buf_len, const struct patc
     return -1;
 }
 
-/* Zero-cost fast-path AOB fallback: called ONLY when a known RVA mismatches
- * (e.g. a future game update shifted code by a few KB). Scans +/-256 KB around
- * s->rva in 16 KB overlapping chunks and relocates ONLY on a unique 64-byte match. */
-static int aob_relocate_site(uint32_t pid, uint64_t base, struct patch_site *s) {
+/* RIP-disp32-tolerant AOB matcher for shifted minor builds (e.g. 01.002.002, 01.003.000). */
+static int aob_find_in_buf_fuzzy(const uint8_t *buf, size_t buf_len, const struct patch_site *s) {
+    size_t i;
+    if (!buf || !s || !s->ctx || buf_len < 64u || s->len == 0u || s->len > 32u)
+        return -1;
+    for (i = 0; i + 64u <= buf_len; i++) {
+        uint8_t b0 = buf[i + CTX_OFF];
+        if (b0 != s->ctx[CTX_OFF] && b0 != s->patch[0])
+            continue;
+        if (s->len >= 2u) {
+            uint8_t b1 = buf[i + CTX_OFF + 1u];
+            if (b1 != s->ctx[CTX_OFF + 1u] && b1 != s->patch[1])
+                continue;
+        }
+        if (ctx_matches_site_fuzzy(buf + i, s))
+            return (int)(i + CTX_OFF);
+    }
+    return -1;
+}
+
+static uint32_t decode_rip_disp32(uint32_t instr_rva, uint32_t instr_len, const uint8_t disp[4]) {
+    uint32_t u = (uint32_t)disp[0] | ((uint32_t)disp[1] << 8) |
+                 ((uint32_t)disp[2] << 16) | ((uint32_t)disp[3] << 24);
+    int32_t s = 0;
+    memcpy(&s, &u, sizeof(s));
+    return (uint32_t)((int64_t)(instr_rva + instr_len) + (int64_t)s);
+}
+
+static uint32_t shift_rva_clamped(uint32_t rva, int32_t delta, uint32_t text_max) {
+    int64_t v = (int64_t)rva + (int64_t)delta;
+    if (rva == 0u || v < (int64_t)VT_TEXT_MIN_RVA)
+        return VT_TEXT_MIN_RVA;
+    if (v >= (int64_t)text_max)
+        return text_max > 64u ? text_max - 64u : VT_TEXT_MIN_RVA;
+    return (uint32_t)v;
+}
+
+/* Scan [center_rva - radius .. center_rva + radius] in 16 KB chunks for a unique match. */
+static int aob_scan_window(uint32_t pid, uint64_t base, const struct patch_site *s,
+                           uint32_t center_rva, uint32_t radius, uint32_t text_max,
+                           int fuzzy, uint32_t *out_rva) {
     uint8_t chunk[16384u + 64u];
     uint32_t min_rva, max_rva, pos;
     uint32_t found_rva = 0;
     unsigned matches = 0;
-    uint32_t text_max = vt_profile_get()->text_max_rva;
-    if (!s || !s->ctx || s->rva < VT_TEXT_MIN_RVA)
+    if (!s || !s->ctx || !out_rva || center_rva < VT_TEXT_MIN_RVA || text_max <= VT_TEXT_MIN_RVA + 64u)
         return 0;
-    min_rva = (s->rva > VT_AOB_WINDOW_BYTES + VT_TEXT_MIN_RVA)
-                  ? (s->rva - VT_AOB_WINDOW_BYTES) : VT_TEXT_MIN_RVA;
-    max_rva = (s->rva + VT_AOB_WINDOW_BYTES < text_max)
-                  ? (s->rva + VT_AOB_WINDOW_BYTES) : text_max;
+    min_rva = (center_rva > radius + VT_TEXT_MIN_RVA)
+                  ? (center_rva - radius) : VT_TEXT_MIN_RVA;
+    max_rva = (center_rva < text_max && radius < text_max - center_rva)
+                  ? (center_rva + radius) : text_max;
     for (pos = min_rva; pos + 64u <= max_rva; pos += 16384u) {
         uint32_t want = max_rva - pos;
         size_t off_start = 0;
@@ -224,7 +260,8 @@ static int aob_relocate_site(uint32_t pid, uint64_t base, struct patch_site *s) 
         if (proc_read(pid, base + pos, chunk, want))
             continue;
         while (off_start + 64u <= want) {
-            int rel = aob_find_in_buf(chunk + off_start, want - off_start, s);
+            int rel = fuzzy ? aob_find_in_buf_fuzzy(chunk + off_start, want - off_start, s)
+                            : aob_find_in_buf(chunk + off_start, want - off_start, s);
             if (rel < 0)
                 break;
             uint32_t rva = pos + (uint32_t)off_start + (uint32_t)rel;
@@ -241,10 +278,158 @@ static int aob_relocate_site(uint32_t pid, uint64_t base, struct patch_site *s) 
         }
     }
     if (matches == 1u) {
+        *out_rva = found_rva;
+        return 1;
+    }
+    return 0;
+}
+
+/* Zero-cost fast-path AOB fallback: called ONLY when a known RVA mismatches
+ * (e.g. a minor game update shifted code). Scans +/-256 KB first (and +/-1.5 MB
+ * with RIP-disp32 tolerance on dynamic/fuzzy builds) and relocates ONLY on a unique match. */
+static int aob_relocate_site(uint32_t pid, uint64_t base, struct patch_site *s) {
+    const struct vt_build_profile *prof = vt_profile_get();
+    uint32_t found_rva = 0;
+    uint32_t text_max = prof->text_max_rva;
+    int fuzzy = !prof->exact_ctx;
+    if (!s || !s->ctx || s->rva < VT_TEXT_MIN_RVA)
+        return 0;
+    if (aob_scan_window(pid, base, s, s->rva, VT_AOB_WINDOW_BYTES, text_max, fuzzy, &found_rva) ||
+        (fuzzy && aob_scan_window(pid, base, s, s->rva, 0x180000u, text_max, 1, &found_rva))) {
         uint32_t old_rva = s->rva;
         s->rva = found_rva;
         logmsg("OK", "aob_fallback: relocated %s 0x%x -> 0x%x (delta %+d B)",
                s->name, old_rva, found_rva, (int32_t)(found_rva - old_rva));
+        return 1;
+    }
+    return 0;
+}
+
+/* Dynamic AOB fallback for unmapped minor GTA VI builds (e.g. PPSA01547 01.002.002 or
+ * 01.003.000 on FW 14.23): locates SITE1 & SITE2 with RIP-disp32-tolerant AOB, shifts
+ * code-only patch sites by the measured delta, decodes verified live RAM globals directly
+ * from RIP-relative instructions, and leaves unverified .bss/RELRO/GOT/FG hooks disabled. */
+static int resolve_dynamic_aob_profile(uint32_t pid, uint64_t base,
+                                       struct patch_site sites[2]) {
+    size_t pi, nprof = vt_profile_count();
+    for (pi = 0; pi < nprof; pi++) {
+        const struct vt_build_profile *anchor = vt_profile_by_index(pi);
+        struct patch_site s0 = sites[0], s1 = sites[1];
+        uint32_t text_max = anchor->text_max_rva + 0x200000u;
+        uint32_t s0_rva = 0, s1_rva = 0;
+        int32_t delta;
+        uint32_t s1_center;
+
+        if (!aob_scan_window(pid, base, &s0, anchor->site1_rva, VT_AOB_WINDOW_BYTES, text_max, 1, &s0_rva) &&
+            !aob_scan_window(pid, base, &s0, anchor->site1_rva, 0x180000u, text_max, 1, &s0_rva))
+            continue;
+
+        delta = (int32_t)s0_rva - (int32_t)anchor->site1_rva;
+        s1_center = shift_rva_clamped(anchor->site2_rva, delta, text_max);
+        if (!aob_scan_window(pid, base, &s1, s1_center, VT_AOB_WINDOW_BYTES, text_max, 1, &s1_rva) &&
+            !aob_scan_window(pid, base, &s1, s1_center, 0x180000u, text_max, 1, &s1_rva))
+            continue;
+
+        struct vt_build_profile *dyn = vt_profile_dynamic_slot();
+        memset(dyn, 0, sizeof(*dyn));
+        dyn->name = (pi == 0u) ? "auto-aob (01.002.x)" : "auto-aob (01.003.x)";
+        dyn->exact_ctx = 0;
+        dyn->text_max_rva = text_max;
+
+        dyn->site1_rva = s0_rva;
+        dyn->site2_rva = s1_rva;
+        dyn->timestep_rva = shift_rva_clamped(anchor->timestep_rva, delta, text_max);
+        dyn->timestep2_rva = shift_rva_clamped(anchor->timestep2_rva, delta, text_max);
+        dyn->taa2u_rva = shift_rva_clamped(anchor->taa2u_rva, delta, text_max);
+        dyn->pssr_rva = shift_rva_clamped(anchor->pssr_rva, delta, text_max);
+        dyn->out_w_rva = shift_rva_clamped(anchor->out_w_rva, delta, text_max);
+        dyn->out_h1_rva = shift_rva_clamped(anchor->out_h1_rva, delta, text_max);
+        dyn->out_h2_rva = shift_rva_clamped(anchor->out_h2_rva, delta, text_max);
+        for (unsigned k = 0; k < 4u; k++)
+            dyn->pro_rt_half_rva[k] = shift_rva_clamped(anchor->pro_rt_half_rva[k], delta, text_max);
+        dyn->pro_taa2u_rva = shift_rva_clamped(anchor->pro_taa2u_rva, delta, text_max);
+        dyn->low_shadows_rva = shift_rva_clamped(anchor->low_shadows_rva, delta, text_max);
+        dyn->low_shadows2_rva = shift_rva_clamped(anchor->low_shadows2_rva, delta, text_max);
+        dyn->rt_dyn_shadows_rva = shift_rva_clamped(anchor->rt_dyn_shadows_rva, delta, text_max);
+        dyn->rt_lod_shadows_rva = shift_rva_clamped(anchor->rt_lod_shadows_rva, delta, text_max);
+        dyn->low_reflections_rva = shift_rva_clamped(anchor->low_reflections_rva, delta, text_max);
+        dyn->low_vol1_rva = shift_rva_clamped(anchor->low_vol1_rva, delta, text_max);
+        dyn->low_vol2_rva = shift_rva_clamped(anchor->low_vol2_rva, delta, text_max);
+        dyn->lod_scale_rva = shift_rva_clamped(anchor->lod_scale_rva, delta, text_max);
+        dyn->low_bvh_rva = shift_rva_clamped(anchor->low_bvh_rva, delta, text_max);
+        dyn->motion_blur1_rva = shift_rva_clamped(anchor->motion_blur1_rva, delta, text_max);
+        dyn->motion_blur2_rva = shift_rva_clamped(anchor->motion_blur2_rva, delta, text_max);
+
+        /* Cross-check g_RequestedFrameLock from SITE1+6 and SITE2-25 (`mov byte [rip+disp32], 0xff`). */
+        {
+            uint8_t c1[7], c2[7];
+            if (proc_read(pid, base + s0_rva + 6u, c1, 7u) == 0 &&
+                proc_read(pid, base + s1_rva - 25u, c2, 7u) == 0 &&
+                c1[0] == 0xc6u && c1[1] == 0x05u && c1[6] == 0xffu &&
+                c2[0] == 0xc6u && c2[1] == 0x05u && c2[6] == 0xffu) {
+                uint32_t g1 = decode_rip_disp32(s0_rva + 6u, 7u, c1 + 2);
+                uint32_t g2 = decode_rip_disp32(s1_rva - 25u, 7u, c2 + 2);
+                if (g1 == g2 && g1 > text_max)
+                    dyn->g_requested_framelock_rva = g1;
+            }
+        }
+        /* Locate TIMESTEP2 and cross-check g_min_frame_sec_rva / g_target_frame_sec_rva. */
+        {
+            struct patch_site ts2;
+            uint32_t ts2_rva = 0;
+            uint8_t buf[18];
+            memset(&ts2, 0, sizeof(ts2));
+            ts2.name = "fwtimer_floor2";
+            ts2.rva = dyn->timestep2_rva;
+            ts2.len = TIMESTEP2_LEN;
+            ts2.ctx = TIMESTEP2_CTX;
+            memset(ts2.patch, 0x90, TIMESTEP2_LEN);
+            if (aob_scan_window(pid, base, &ts2, ts2.rva, VT_AOB_WINDOW_BYTES, text_max, 1, &ts2_rva) ||
+                aob_scan_window(pid, base, &ts2, ts2.rva, 0x180000u, text_max, 1, &ts2_rva)) {
+                dyn->timestep2_rva = ts2_rva;
+                if (proc_read(pid, base + ts2_rva - 10u, buf, 18u) == 0 &&
+                    buf[0] == 0xc7u && buf[1] == 0x05u &&
+                    buf[6] == 0x3eu && buf[7] == 0xc3u && buf[8] == 0xaeu && buf[9] == 0x39u &&
+                    buf[10] == 0xc5u && buf[11] == 0xfau && buf[12] == 0x11u && buf[13] == 0x05u) {
+                    uint32_t gmin = decode_rip_disp32(ts2_rva - 10u, 10u, buf + 2);
+                    uint32_t gtgt = decode_rip_disp32(ts2_rva, 8u, buf + 14);
+                    if (gtgt == gmin + 4u && gmin > text_max) {
+                        dyn->g_min_frame_sec_rva = gmin;
+                        dyn->g_target_frame_sec_rva = gtgt;
+                    }
+                }
+            }
+        }
+        /* Locate MOTION_BLUR1 and decode g_motion_blur_rva if present. */
+        {
+            struct patch_site mb1;
+            uint32_t mb1_rva = 0;
+            uint8_t buf[6];
+            memset(&mb1, 0, sizeof(mb1));
+            mb1.name = "motion_blur1";
+            mb1.rva = dyn->motion_blur1_rva;
+            mb1.len = MOTION_BLUR_LEN;
+            mb1.ctx = MOTION_BLUR1_CTX;
+            mb1.patch[0] = 0x30; mb1.patch[1] = 0xc0;
+            memset(mb1.patch + 2, 0x90, 4);
+            if (aob_scan_window(pid, base, &mb1, mb1.rva, VT_AOB_WINDOW_BYTES, text_max, 1, &mb1_rva)) {
+                dyn->motion_blur1_rva = mb1_rva;
+                if (proc_read(pid, base + mb1_rva + 6u, buf, 6u) == 0 &&
+                    buf[0] == 0x88u && buf[1] == 0x05u) {
+                    uint32_t gmb = decode_rip_disp32(mb1_rva + 6u, 6u, buf + 2);
+                    if (gmb > text_max)
+                        dyn->g_motion_blur_rva = gmb;
+                }
+            }
+        }
+
+        vt_profile_set(dyn);
+        sites[0].rva = s0_rva;
+        sites[1].rva = s1_rva;
+        logmsg("OK", "auto-aob: matched shifted build (anchor=%s, delta=%+d B, site1=0x%x, site2=0x%x, req_lock=0x%x, fwtimer=0x%x)",
+               anchor->name, delta, s0_rva, s1_rva,
+               dyn->g_requested_framelock_rva, dyn->g_min_frame_sec_rva);
+        logmsg("INFO", "auto-aob: FPS unlock, 1.0x speed, render scale & graphics tweaks enabled; FrameGen/120Hz/ReShade require a full build profile");
         return 1;
     }
     return 0;
@@ -290,8 +475,22 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                     return 1;
                 }
             }
-            if (!saw_unreadable)
+            if (!saw_unreadable) {
+                if (resolve_dynamic_aob_profile(pid, base, sites)) {
+                    *out_base = base;
+                    return 1;
+                }
+                {
+                    uint8_t b0[8] = {0}, b1[8] = {0};
+                    proc_read(pid, base + vt_profile_by_index(0)->site1_rva, b0, 8u);
+                    proc_read(pid, base + vt_profile_by_index(1)->site1_rva, b1, 8u);
+                    logmsg("WARN", "eboot mismatch at base 0x%llx: p0[0x%x]=%02x%02x%02x%02x%02x%02x p1[0x%x]=%02x%02x%02x%02x%02x%02x",
+                           (unsigned long long)base,
+                           vt_profile_by_index(0)->site1_rva, b0[0], b0[1], b0[2], b0[3], b0[4], b0[5],
+                           vt_profile_by_index(1)->site1_rva, b1[0], b1[1], b1[2], b1[3], b1[4], b1[5]);
+                }
                 return 0;
+            }
         }
         usleep(RESOLVE_USEC);
     }
@@ -338,7 +537,7 @@ static void update_live_globals(uint32_t pid, uint64_t base) {
     uint8_t floor_buf[4];
 
     /* Set fwTimer min/target frame floor to 1/3000s (0x39aec33e, native RAGE value) */
-    {
+    if (prof->g_min_frame_sec_rva && prof->g_target_frame_sec_rva) {
         uint8_t orig_min[4];
         int have_orig = (proc_read(pid, base + prof->g_min_frame_sec_rva, orig_min, 4) == 0);
         put32le(floor_buf, 0x39aec33eu);
@@ -355,13 +554,14 @@ static void update_live_globals(uint32_t pid, uint64_t base) {
         }
     }
 
-    if (!g_cfg.motion_blur) {
+    if (!g_cfg.motion_blur && prof->g_motion_blur_rva) {
         uint8_t zero = 0;
         if (!proc_write(pid, base + prof->g_motion_blur_rva, &zero, 1))
             logmsg("OK", "disabled live MotionBlur global");
     }
 
-    if (vt_bridge_pause120_active())
+    if (vt_bridge_pause120_active() || !prof->g_target_frametime_us_rva ||
+        !prof->g_requested_framelock_rva)
         return;
 
     if (proc_read(pid, base + prof->g_target_frametime_us_rva, buf, 4))
@@ -391,7 +591,8 @@ static void update_live_globals(uint32_t pid, uint64_t base) {
 static void trigger_fliprate_recalc(uint32_t pid, uint64_t base) {
     const struct vt_build_profile *prof = vt_profile_get();
     uint8_t auto_lock = 0xffu;
-    if (!proc_write(pid, base + prof->g_requested_framelock_rva, &auto_lock, 1))
+    if (prof->g_requested_framelock_rva &&
+        !proc_write(pid, base + prof->g_requested_framelock_rva, &auto_lock, 1))
         logmsg("OK", "triggered SetFlipRate recalculation for 120 Hz");
 }
 
@@ -492,8 +693,9 @@ static int is_site_patched(uint32_t pid, uint64_t base, const struct patch_site 
  * before writing ANY of them. Returns 1 if all sites were applied or already
  * patched, 0 on mismatch or write failure. */
 static int apply_site_group(uint32_t pid, uint64_t base,
-                            const struct patch_site *sites, unsigned n,
+                            struct patch_site *sites, unsigned n,
                             const char *group_name, int *all_already) {
+    const struct vt_build_profile *prof = vt_profile_get();
     unsigned i, j;
     int all_alr = 1;
     int alr[12];
@@ -507,7 +709,10 @@ static int apply_site_group(uint32_t pid, uint64_t base,
         if (!alr[i]) {
             all_alr = 0;
             /* Always validate every unpatched site independently (P-01). */
-            if (verify_site(pid, base, &sites[i]) != 1) {
+            int vr = verify_site(pid, base, &sites[i]);
+            if (vr == 0 && prof->vt_tc_shm_rva == 0u && aob_relocate_site(pid, base, &sites[i]))
+                vr = 1;
+            if (vr != 1) {
                 logmsg("WARN", "%s context mismatch (%s)", group_name, sites[i].name);
                 return 0;
             }
@@ -742,11 +947,27 @@ static void build_patches(struct patch_bundle *b) {
     b->taa2u.len = TAA2U_LEN;
     b->taa2u.ctx = TAA2U_CTX;
     if (g_cfg.res_pct > 0) {
-        static const uint8_t taa_hdr[5]  = { 0xc4,0xe2,0x79,0x18,0x05 };
-        static const uint8_t taa_tail[9] = { 0xc5,0xf8,0x13,0x87,0x90,0x00,0x00,0x00,0xc3 };
-        memcpy(b->taa2u.patch, taa_hdr, sizeof(taa_hdr));
-        patch_taa2u_disp32(&b->taa2u);
-        memcpy(b->taa2u.patch + 9, taa_tail, sizeof(taa_tail));
+        if (prof->vt_drs_scale_rva != 0u) {
+            static const uint8_t taa_hdr[5]  = { 0xc4,0xe2,0x79,0x18,0x05 };
+            static const uint8_t taa_tail[9] = { 0xc5,0xf8,0x13,0x87,0x90,0x00,0x00,0x00,0xc3 };
+            memcpy(b->taa2u.patch, taa_hdr, sizeof(taa_hdr));
+            patch_taa2u_disp32(&b->taa2u);
+            memcpy(b->taa2u.patch + 9, taa_tail, sizeof(taa_tail));
+        } else {
+            /* Self-contained immediate float32 (no RELRO address needed on auto-aob builds):
+             *   mov eax, <scale_f32>      (5 B)
+             *   mov [rdi+0x90], eax       (6 B)
+             *   mov [rdi+0x94], eax       (6 B)
+             *   ret                       (1 B)  -> 18 bytes total */
+            static const uint8_t taa_imm_tail[13] = {
+                0x89,0x87,0x90,0x00,0x00,0x00,
+                0x89,0x87,0x94,0x00,0x00,0x00,
+                0xc3
+            };
+            b->taa2u.patch[0] = 0xb8u;
+            put32le(b->taa2u.patch + 1, float_bits(g_scale));
+            memcpy(b->taa2u.patch + 5, taa_imm_tail, sizeof(taa_imm_tail));
+        }
     }
 
     /* PSSR::GetRenderDimensions() 11-byte override (PS5 Pro): */
@@ -755,11 +976,25 @@ static void build_patches(struct patch_bundle *b) {
     b->pssr.len = PSSR_LEN;
     b->pssr.ctx = PSSR_CTX;
     if (g_cfg.res_pct > 0) {
-        static const uint8_t pssr_hdr[4]  = { 0xc5,0xfa,0x10,0x05 };
-        static const uint8_t pssr_tail[3] = { 0xeb,0x38,0x90 };
-        memcpy(b->pssr.patch, pssr_hdr, sizeof(pssr_hdr));
-        patch_pssr_disp32(&b->pssr);
-        memcpy(b->pssr.patch + 8, pssr_tail, sizeof(pssr_tail));
+        if (prof->vt_drs_scale_rva != 0u) {
+            static const uint8_t pssr_hdr[4]  = { 0xc5,0xfa,0x10,0x05 };
+            static const uint8_t pssr_tail[3] = { 0xeb,0x38,0x90 };
+            memcpy(b->pssr.patch, pssr_hdr, sizeof(pssr_hdr));
+            patch_pssr_disp32(&b->pssr);
+            memcpy(b->pssr.patch + 8, pssr_tail, sizeof(pssr_tail));
+        } else {
+            /* Self-contained immediate float32 (no RELRO address needed on auto-aob builds):
+             *   mov eax, <scale_f32>      (5 B)
+             *   vmovd xmm0, eax           (4 B)
+             *   jmp +0x37 (target +0x42)  (2 B)  -> 11 bytes total */
+            static const uint8_t pssr_imm_tail[6] = {
+                0xc5,0xf9,0x6e,0xc0,
+                0xeb,0x37
+            };
+            b->pssr.patch[0] = 0xb8u;
+            put32le(b->pssr.patch + 1, float_bits(g_scale));
+            memcpy(b->pssr.patch + 5, pssr_imm_tail, sizeof(pssr_imm_tail));
+        }
     }
 
     /* 120 Hz flip-rate constants */
@@ -1162,7 +1397,8 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     const struct vt_build_profile *prof = vt_profile_get();
     logmsg("OK", "GTAVI verified: %s pid %u base 0x%llx (profile: %s)", titleid, pid,
            (unsigned long long)base, prof->name);
-    int rw_scratch_ok = verify_rw_scratch_page(pid, base, prof->vt_tc_shm_rva, 0x1000u);
+    int rw_scratch_ok = (prof->vt_tc_shm_rva != 0u) &&
+                        verify_rw_scratch_page(pid, base, prof->vt_tc_shm_rva, 0x1000u);
 
     heap_reset_op_state();
     int fg_pool_reserved = 0;
@@ -1212,15 +1448,21 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
 
     if (g_cfg.res_pct > 0) {
         int pssr_alr = 0;
-        /* Seed live DRS float BEFORE patching TAA2U/PSSR so it is never 0.0f */
-        uint8_t sb[4];
-        put32le(sb, float_bits(g_scale));
-        if (proc_write(pid, base + prof->vt_drs_scale_rva, sb, 4) != 0) {
-            logmsg("WARN", "DRS scale seed write failed; skipping TAA2U/PSSR scale patch");
-        } else {
+        int drs_ready = 1;
+        /* Seed live DRS float BEFORE patching TAA2U/PSSR when profile uses RELRO DRS slot. */
+        if (prof->vt_drs_scale_rva != 0u) {
+            uint8_t sb[4];
+            put32le(sb, float_bits(g_scale));
+            if (proc_write(pid, base + prof->vt_drs_scale_rva, sb, 4) != 0) {
+                logmsg("WARN", "DRS scale seed write failed; skipping TAA2U/PSSR scale patch");
+                drs_ready = 0;
+            }
+        }
+        if (drs_ready) {
             int tvr = verify_site(pid, base, &b->taa2u);
-            if (tvr == 0 && prof->exact_ctx && aob_relocate_site(pid, base, &b->taa2u)) {
-                patch_taa2u_disp32(&b->taa2u);
+            if (tvr == 0 && aob_relocate_site(pid, base, &b->taa2u)) {
+                if (prof->vt_drs_scale_rva != 0u)
+                    patch_taa2u_disp32(&b->taa2u);
                 tvr = 1;
             }
             if (tvr == 1) {
@@ -1233,8 +1475,9 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
             }
             {
                 int pvr = verify_site(pid, base, &b->pssr);
-                if (pvr == 0 && prof->exact_ctx && aob_relocate_site(pid, base, &b->pssr)) {
-                    patch_pssr_disp32(&b->pssr);
+                if (pvr == 0 && aob_relocate_site(pid, base, &b->pssr)) {
+                    if (prof->vt_drs_scale_rva != 0u)
+                        patch_pssr_disp32(&b->pssr);
                     pvr = 1;
                 }
                 if (pvr == 1) {
@@ -1287,11 +1530,11 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     apply_optional_site(pid, base, &b->timestep, &already_ts);
     apply_optional_site(pid, base, &b->timestep2, &already_ts2);
 
-    if (g_cfg.weather_fix)
+    if (g_cfg.weather_fix && prof->has_weather_classic)
         apply_weather_classic_fix(pid, base, 1, &weather_alr);
 
     uint32_t cur_us = 0;
-    {
+    if (prof->g_target_frametime_us_rva != 0u) {
         uint8_t tmp[4];
         if (!proc_read(pid, base + prof->g_target_frametime_us_rva, tmp, 4))
             cur_us = (uint32_t)tmp[0] | ((uint32_t)tmp[1] << 8) |

@@ -130,6 +130,7 @@ struct vt_build_profile {
 
 const struct vt_build_profile *vt_profile_get(void);
 void vt_profile_set(const struct vt_build_profile *p);
+struct vt_build_profile *vt_profile_dynamic_slot(void);
 size_t vt_profile_count(void);
 const struct vt_build_profile *vt_profile_by_index(size_t idx);
 

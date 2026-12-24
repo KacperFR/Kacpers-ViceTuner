@@ -255,6 +255,7 @@ static const struct vt_build_profile g_profiles[] = {
 };
 
 static const struct vt_build_profile *g_active_profile = &g_profiles[0];
+static struct vt_build_profile g_dynamic_profile;
 
 const struct vt_build_profile *vt_profile_get(void) {
     return g_active_profile;
@@ -262,6 +263,10 @@ const struct vt_build_profile *vt_profile_get(void) {
 
 void vt_profile_set(const struct vt_build_profile *p) {
     g_active_profile = p ? p : &g_profiles[0];
+}
+
+struct vt_build_profile *vt_profile_dynamic_slot(void) {
+    return &g_dynamic_profile;
 }
 
 size_t vt_profile_count(void) {

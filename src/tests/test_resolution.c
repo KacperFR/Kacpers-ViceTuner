@@ -244,9 +244,46 @@ int main(void) {
             /* Mutate patch bytes inside [CTX_OFF .. CTX_OFF+len) to simulate already-patched code */
             memset(buf + 137u + CTX_OFF, 0xCC, ps.len);
             assert(aob_find_in_buf(buf, sizeof(buf), &ps) == (int)(137u + CTX_OFF));
-            /* Corrupt one byte outside the patch window -> must not match */
+            /* Corrupt one byte outside the patch window -> must not match exact */
             buf[137u + 5u] ^= 0xffu;
             assert(aob_find_in_buf(buf, sizeof(buf), &ps) == -1);
+            /* Fuzzy AOB tolerates mutated RIP-relative disp32 bytes (e.g. 01.002.002 / 01.003.000) */
+            memcpy(buf + 137u, SITE1_CTX, 64u);
+            buf[137u + 5u] ^= 0x5au; buf[137u + 6u] ^= 0x3cu; buf[137u + 7u] ^= 0x11u; buf[137u + 8u] ^= 0x22u;
+            buf[137u + 22u] ^= 0x44u; buf[137u + 23u] ^= 0x55u; buf[137u + 24u] ^= 0x66u;
+            buf[137u + 40u] ^= 0x77u; buf[137u + 41u] ^= 0x88u; buf[137u + 42u] ^= 0x99u;
+            ps.len = SITE1_LEN;
+            ps.patch[0] = 0xb8u; put32le(ps.patch + 1, 60u); ps.patch[5] = 0x90u;
+            assert(aob_find_in_buf_fuzzy(buf, sizeof(buf), &ps) == (int)(137u + CTX_OFF));
+            /* Also matches already-patched bytes */
+            memcpy(buf + 137u + CTX_OFF, ps.patch, ps.len);
+            assert(aob_find_in_buf_fuzzy(buf, sizeof(buf), &ps) == (int)(137u + CTX_OFF));
+            /* Verify RIP-relative global decoding against known Profile 0 constants */
+            assert(decode_rip_disp32(SITE1_RVA + 6u, 7u, SITE1_CTX + 40u) == G_REQUESTED_FRAMELOCK_RVA);
+            assert(decode_rip_disp32(SITE2_RVA - 25u, 7u, SITE2_CTX + 9u) == G_REQUESTED_FRAMELOCK_RVA);
+            assert(decode_rip_disp32(TIMESTEP2_RVA - 10u, 10u, TIMESTEP2_CTX + 24u) == G_MIN_FRAME_SEC_RVA);
+            assert(decode_rip_disp32(TIMESTEP2_RVA, 8u, TIMESTEP2_CTX + 36u) == G_TARGET_FRAME_SEC_RVA);
+            assert(decode_rip_disp32(MOTION_BLUR1_RVA + 6u, 6u, MOTION_BLUR1_CTX + 40u) == G_MOTION_BLUR_RVA);
+            /* Verify immediate-float32 TAA2U/PSSR encoding when vt_drs_scale_rva == 0 (auto-aob) */
+            {
+                struct vt_build_profile *dyn = vt_profile_dynamic_slot();
+                struct patch_bundle dpb;
+                memset(dyn, 0, sizeof(*dyn));
+                dyn->name = "auto-aob-test";
+                dyn->exact_ctx = 0;
+                dyn->site1_rva = SITE1_RVA;
+                dyn->site2_rva = SITE2_RVA;
+                dyn->taa2u_rva = TAA2U_RVA;
+                dyn->pssr_rva = PSSR_RVA;
+                vt_profile_set(dyn);
+                g_cfg.res_pct = 50u;
+                g_cfg.output_res = 0u;
+                g_cfg.pro_highres = 0u;
+                build_patches(&dpb);
+                assert(dpb.taa2u.patch[0] == 0xb8u && dpb.taa2u.patch[17] == 0xc3u);
+                assert(dpb.pssr.patch[0] == 0xb8u && dpb.pssr.patch[9] == 0xebu && dpb.pssr.patch[10] == 0x37u);
+                vt_profile_set(vt_profile_by_index(0u));
+            }
         }
         /* Verify heap_pages_for() clamps negative MB cleanly (no uint32_t UB wrap) */
         {
