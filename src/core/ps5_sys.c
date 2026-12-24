@@ -18,6 +18,7 @@
 #include <unistd.h>
 
 #ifndef HOST_TEST
+#include <sys/syscall.h>
 #include <sys/sysctl.h>
 #include <sys/user.h>
 #include "ptwalk.h"
@@ -218,12 +219,86 @@ int lock_instance(const char *proc_name, uint16_t lock_port, int *replaced) {
     return -1;
 }
 
+#ifndef HOST_TEST
+#define VT_SYS_MDBG_CALL       573
+#define VT_SCE_AUTHID_COREDUMP 0x4800000000000006ULL
+#define VT_MDBG_MEMOP_READ     0x12UL
+
+struct vt_mdbg_cmd {
+    unsigned long type;
+    unsigned long cmd;
+};
+struct vt_mdbg_args {
+    int pid;
+    unsigned long src;
+    unsigned long dst;
+    unsigned long len;
+};
+struct vt_mdbg_res {
+    int status;
+    unsigned long len;
+};
+
+/* Checked mdbg read: unlike ps5-payload-sdk's mdbg_copyout() (which returns 0
+ * even when SYS_mdbg_call refuses an XOM retail SELF page with res.len == 0),
+ * this returns 0 ONLY when every requested byte was actually copied. */
+static int mdbg_read_checked(uint32_t pid, uint64_t addr, uint8_t *out, uint32_t len) {
+    static const uint8_t privcaps[16] = {
+        0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff,
+        0xff,0xff,0xff,0xff,0xff,0xff,0xff,0xff
+    };
+    pid_t me = getpid();
+    uint8_t caps[16];
+    uint64_t authid;
+    struct vt_mdbg_cmd cmd = { 1UL, VT_MDBG_MEMOP_READ };
+    struct vt_mdbg_args args;
+    struct vt_mdbg_res res;
+    long err = -1;
+
+    if (!out || len == 0u)
+        return -1;
+    if (kernel_get_ucred_caps(me, caps) != 0)
+        return -1;
+    authid = kernel_get_ucred_authid(me);
+    if (!authid)
+        return -1;
+    if (kernel_set_ucred_authid(me, VT_SCE_AUTHID_COREDUMP) != 0)
+        return -1;
+    if (kernel_set_ucred_caps(me, privcaps) != 0) {
+        kernel_set_ucred_authid(me, authid);
+        return -1;
+    }
+
+    args.pid = (int)pid;
+    args.src = (unsigned long)addr;
+    args.dst = (unsigned long)(uintptr_t)out;
+    args.len = (unsigned long)len;
+    do {
+        res.status = 0;
+        res.len = 0;
+        err = syscall(VT_SYS_MDBG_CALL, &cmd, &args, &res);
+        if (err == -1)
+            break;
+        args.src += res.len;
+        args.dst += res.len;
+        args.len -= res.len;
+    } while (res.status != 0 && args.len != 0UL && res.len != 0UL);
+
+    kernel_set_ucred_authid(me, authid);
+    kernel_set_ucred_caps(me, caps);
+    return (err == 0 && args.len == 0UL) ? 0 : -1;
+}
+#endif
+
 int proc_read(uint32_t pid, uint64_t addr, uint8_t *out, uint32_t len) {
 #ifndef HOST_TEST
-    if (mdbg_copyout((pid_t)pid, (intptr_t)addr, out, len) == 0)
-        return 0;
+    /* On FW >= 8.40, try DMAP page-table read FIRST (symmetric with proc_write):
+     * legit PSN retail SELFs (PPSA01547) map .text execute-only (XOM), which
+     * causes mdbg to refuse reads while DMAP reads physical RAM cleanly. */
     if ((kernel_get_fw_version() & 0xffff0000u) >= 0x08400000u &&
         ptwalk_read(pid, addr, out, len) == PTWALK_OK)
+        return 0;
+    if (mdbg_read_checked(pid, addr, out, len) == 0)
         return 0;
     return -1;
 #else

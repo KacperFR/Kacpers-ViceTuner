@@ -56,7 +56,7 @@ extern int vt_bridge_pause120_active(void);
 static inline int vt_bridge_pause120_active(void) { return 0; }
 #endif
 
-#define TOOL_VERSION "2.5.1"
+#define TOOL_VERSION "2.5.2"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -88,6 +88,7 @@ enum {
     EXIT_NO_TARGET = 5,
     EXIT_WRITE_FAIL = 7,
     EXIT_NO_PROC_LIST = 8,
+    EXIT_MEM_NOT_READY = 9,
 };
 
 /* -------------------------------------------------------------- settings */
@@ -436,11 +437,12 @@ static int resolve_dynamic_aob_profile(uint32_t pid, uint64_t base,
 }
 
 /* Returns: 1 = matches GTAVI (clean or already patched), 0 = mismatch,
- * -1 = memory not ready yet. */
+ * -1 = memory not ready yet, -2 = base mapped but pages not faulted in while frozen. */
 static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
-                                uint64_t *out_base) {
+                                uint64_t *out_base, int is_frozen) {
     uint64_t base = 0;
     unsigned tries;
+    unsigned unreadable_tries = 0;
     for (tries = 1; tries <= RESOLVE_TRIES; tries++) {
         if (!eboot_base(pid, &base)) {
             size_t pi, nprof = vt_profile_count();
@@ -482,15 +484,19 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                 }
                 {
                     uint8_t b0[8] = {0}, b1[8] = {0};
-                    proc_read(pid, base + vt_profile_by_index(0)->site1_rva, b0, 8u);
-                    proc_read(pid, base + vt_profile_by_index(1)->site1_rva, b1, 8u);
-                    logmsg("WARN", "eboot mismatch at base 0x%llx: p0[0x%x]=%02x%02x%02x%02x%02x%02x p1[0x%x]=%02x%02x%02x%02x%02x%02x",
+                    int rc0 = proc_read(pid, base + vt_profile_by_index(0)->site1_rva, b0, 8u);
+                    int rc1 = proc_read(pid, base + vt_profile_by_index(1)->site1_rva, b1, 8u);
+                    logmsg("WARN", "eboot mismatch at base 0x%llx: p0[0x%x](rc=%d)=%02x%02x%02x%02x%02x%02x p1[0x%x](rc=%d)=%02x%02x%02x%02x%02x%02x",
                            (unsigned long long)base,
-                           vt_profile_by_index(0)->site1_rva, b0[0], b0[1], b0[2], b0[3], b0[4], b0[5],
-                           vt_profile_by_index(1)->site1_rva, b1[0], b1[1], b1[2], b1[3], b1[4], b1[5]);
+                           vt_profile_by_index(0)->site1_rva, rc0, b0[0], b0[1], b0[2], b0[3], b0[4], b0[5],
+                           vt_profile_by_index(1)->site1_rva, rc1, b1[0], b1[1], b1[2], b1[3], b1[4], b1[5]);
                 }
                 return 0;
             }
+            /* Retail PSN SELFs demand-page .text; if pid is SIGSTOP'd before pages fault in,
+             * yield quickly so SIGCONT lets the game fault them in instead of stalling 6 s. */
+            if (is_frozen && ++unreadable_tries >= 5u)
+                return -2;
         }
         usleep(RESOLVE_USEC);
     }
@@ -1377,7 +1383,12 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     logmsg("OK", "found %s pid %u%s, verifying eboot...", titleid, pid,
            already_open ? " (already open)" : "");
 
-    match = verify_gtavi_process(pid, b->fps, &base);
+    match = verify_gtavi_process(pid, b->fps, &base, *frozen);
+    if (match == -2) {
+        logmsg("INFO", "%s .text pages not faulted in yet (demand-paged SELF); resuming briefly to retry",
+               titleid);
+        return EXIT_MEM_NOT_READY;
+    }
     if (match == 0) {
         notify("%s eboot bytes do not match supported build. Nothing changed.",
                titleid);
@@ -1668,7 +1679,7 @@ int main(void) {
     uint32_t skipped[MAX_EBOOTS];
     unsigned skipped_n = 0, proc_n = 0, i;
     uint32_t patched_pid = 0, failed_pid = 0;
-    unsigned poll = 0, fail_tries = 0;
+    unsigned poll = 0, fail_tries = 0, wait_tries = 0;
     int first_session = 1, replaced = 0;
 
     ps5_sys_init_clock();
@@ -1806,10 +1817,26 @@ int main(void) {
                 patched_pid = pid;
                 failed_pid = 0;
                 fail_tries = 0;
+                wait_tries = 0;
+            } else if (sess_rc == EXIT_MEM_NOT_READY) {
+                if (failed_pid != pid) {
+                    failed_pid = pid;
+                    fail_tries = 0;
+                    wait_tries = 1;
+                } else {
+                    wait_tries++;
+                }
+                if (wait_tries >= 80u) {
+                    notify("couldn't read %s memory after boot. Nothing changed.", titleid);
+                    logmsg("WARN", "GTAVI pid %u .text pages stayed unreadable after %u waits; giving up until next launch",
+                           pid, wait_tries);
+                    patched_pid = pid;
+                }
             } else {
                 if (failed_pid != pid) {
                     failed_pid = pid;
                     fail_tries = 1;
+                    wait_tries = 0;
                 } else {
                     fail_tries++;
                 }
@@ -1822,7 +1849,7 @@ int main(void) {
                            pid, fail_tries, sess_rc);
                 }
             }
-            usleep(IDLE_POLL_USEC);
+            usleep(sess_rc == EXIT_MEM_NOT_READY ? POLL_USEC : IDLE_POLL_USEC);
             continue;
         }
 
