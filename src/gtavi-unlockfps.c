@@ -56,7 +56,7 @@ extern int vt_bridge_pause120_active(void);
 static inline int vt_bridge_pause120_active(void) { return 0; }
 #endif
 
-#define TOOL_VERSION "2.5.2"
+#define TOOL_VERSION "2.5.3"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -1382,6 +1382,7 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     fg_host_reset_session();
     logmsg("OK", "found %s pid %u%s, verifying eboot...", titleid, pid,
            already_open ? " (already open)" : "");
+    ps5_log_flush();
 
     match = verify_gtavi_process(pid, b->fps, &base, *frozen);
     if (match == -2) {
