@@ -12,6 +12,35 @@
 
 # Kacpers ViceTuner — Upgraded Custom Edition *(Pro FrameGen & PS5 14.23 / ElNino)*
 
+> [!CAUTION]
+> # 🛑 READ THIS BEFORE DOWNLOADING (PS5 14.23 USERS!) 🛑
+>
+> ## ❌ THIS WILL **NOT** WORK ON NORMAL PSN / RETAIL DISC / NORMAL `.pkg` COPIES OF GTA VI ON PS5 **14.23**!
+>
+> ### Why? *(Explained super simply)*
+> Think of your PS5 like a house with **two locked doors**:
+>
+> 1. **Door #1 — The Kernel** *(our 14.23 jailbreak opens this door ✅)*
+> 2. **Door #2 — The Hypervisor** *(the big security boss above the PS5 — **14.23 does NOT have a hypervisor exploit**, so this door is still **LOCKED** 🔒)*
+>
+> When you run a **normal PSN / retail / official `.pkg`** copy of GTA VI (like retail `PPSA01547`):
+> - Sony puts the game's code inside a **locked glass box** (**XOM = Execute-Only Memory**) guarded by the **Hypervisor** (Door #2).
+> - The PS5 can **play** the game inside the box, **but NO payload on 14.23 is allowed to look inside or edit the code** — not Kacpers ViceTuner, not original ViceTuner, not CheatRunner, nothing!
+> - If a payload tries to force its way into that locked box on 14.23, the **Hypervisor immediately shuts down / crashes your PS5** (kernel panic).
+> - That's why `v2.5.4+` stops safely and shows:
+>   `PPSA01547 is XOM execute-only (retail PSN eboot). Needs a decrypted FSELF to patch.`
+>
+> ### Quick Check: Will it work on my GTA VI on 14.23?
+>
+> | Your GTA VI copy on PS5 14.23 | Works? | Why? |
+> |---|---|---|
+> | **Normal PSN / Retail Disc / Official `.pkg`** *(encrypted retail eboot)* | ❌ **NO** | Hypervisor XOM locks the game code. Impossible on 14.23 without a hypervisor exploit. |
+> | **Decrypted / FSELF build** *(unencrypted eboot, e.g. decrypted dump)* | ✅ **YES** | No XOM lock on the game code, so ViceTuner can read and patch it cleanly! |
+>
+> **TL;DR:** If you bought GTA VI normally from PSN and you are on **PS5 14.23**, **ViceTuner cannot patch it** until a hypervisor exploit exists for 14.23 (or unless you run a **decrypted FSELF** copy). **Please do not open an issue for `XOM execute-only` on retail PSN copies — it is a PS5 hardware/hypervisor limitation on 14.23, not a bug in ViceTuner!**
+
+---
+
 > **A heavily upgraded custom edition of ViceTuner built for near-perfect, ultra-stable PS5 Frame Generation — plus full PS5 FW 14.23 (`BreadJS/elnino`) support.**
 
 **Author / Maintainer:** **[Kacper (@KacperFR)](https://github.com/KacperFR)** *(upgraded custom fork of [HSgod/ViceTuner](https://github.com/HSgod/ViceTuner) under GPL-3.0)*
@@ -20,9 +49,9 @@
 
 ### Why Kacpers ViceTuner vs. Original ViceTuner?
 
-| Upgrade | Original ViceTuner | **Kacpers ViceTuner `v2.5.0` (Pro FG)** |
+| Upgrade | Original ViceTuner | **Kacpers ViceTuner `v2.5.4` (Pro FG)** |
 |---|---|---|
-| **PS5 FW 14.23 (`BreadJS/elnino`)** | Not supported | **Full support** (`crt1.o` 14.23 offsets + DMAP `vm_pmap` & `ptwalk_read` fallback) |
+| **PS5 FW 14.23 (`BreadJS/elnino`)** | Not supported | **Full support** (`crt1.o` 14.23 offsets, DMAP `vm_pmap` write & safe XOM detection) |
 | **Adaptive FG Output FPS Cap (`fg_target_fps`)** | Fixed 2x / 3x only (45 FPS -> 90 FPS) | **Exact target cap** (`48/60/72/80/90/100/120` — e.g. 45 real FPS + 2x + Cap 60 = **locked 60 FPS**) |
 | **Auto-Bypass Base FPS Floor (`fg_min_fps`)** | None (stutters compound on dips) | **Automatic bypass** below `20–40` real FPS so heavy scenes stay smooth |
 | **Live GPU Anti-Ghosting (`fg_anti_ghost`)** | Fixed shader thresholds | **4 live GPU profiles** (`Balanced`, `Strict`, `Ultra Clean`, `Fluid`) across every FG mode |
@@ -32,8 +61,8 @@
 | **Live Split-Screen & Guard Debug (`fg_debug`)** | None | **Real-time GPU Split-Screen** (Native vs FG) + **Motion/Guard Tint** visualizer |
 | **Web UI & 1-Click Presets (`:6160`)** | Standard UI | **Upgraded Miami-Neon Pro UI**, live FG Engine Status bar & **Adaptive 60 Cap / 40→80 Clean FG / Zero-Lag Action** presets |
 
-### What's New in Kacpers ViceTuner v2.5.0 (Pro FrameGen Edition)
-* **Full PS5 FW 14.23 (`BreadJS/elnino`) Support:** Rebuilds `ps5-payload-sdk`'s `crt1.o` from commit `dfcd88c` (adding `14.23` / `14.40` / `14.42` kernel offsets and `kernel_procio`/`rtld` fixes), probes `vm_pmap + 0x20` (`0x308` on 14.23) first in DMAP `ptwalk`, and adds a DMAP `ptwalk_read()` fallback.
+### What's New in Kacpers ViceTuner v2.5.x (Pro FrameGen Edition)
+* **Full PS5 FW 14.23 (`BreadJS/elnino`) Support & Safe XOM Guard (`v2.5.4`):** Rebuilds `ps5-payload-sdk`'s `crt1.o` from commit `dfcd88c` (adding `14.23` / `14.40` / `14.42` kernel offsets and `kernel_procio`/`rtld` fixes), probes `vm_pmap + 0x20` (`0x308` on 14.23) first in DMAP `ptwalk`, adds RIP-tolerant Auto-AOB support for shifted decrypted builds, and safely detects hypervisor-locked XOM retail PSN eboots without kernel-panicking.
 * **Adaptive FG Output FPS Cap (`fg_target_fps`):** Set a live target output ceiling (`OFF`, `48`, `60`, `72`, `80`, `90`, `100`, `120` in Web UI or `40..120` in `config.txt`) so FrameGen only generates the frames needed to reach your target FPS—e.g. at **45 real FPS** with **2x FG** and `fg_target_fps=60`, it generates 15 FG frames/s for **60 FPS** instead of jumping to 90 FPS (and at 60+ real FPS passes native frames straight through with zero GPU overhead).
 * **Auto-Bypass Floor (`fg_min_fps`):** Automatically pauses FG during heavy dips below a configurable real-FPS floor (`20`–`40 FPS`) so FrameGen never compounds stutters, then seamlessly resumes as soon as real FPS recovers.
 * **Live GPU Anti-Ghosting Strength (`fg_anti_ghost`):** 4 live GPU shader profiles (`Balanced`, `Strict`, `Ultra Clean`, `Fluid`) that dynamically scale bidirectional & temporal rejection thresholds across Smooth 2x, Smooth 3x, MOTION 2x, and Low-Latency 2x.
