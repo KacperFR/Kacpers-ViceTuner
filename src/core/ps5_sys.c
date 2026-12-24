@@ -220,8 +220,9 @@ int lock_instance(const char *proc_name, uint16_t lock_port, int *replaced) {
 
 #ifndef HOST_TEST
 /* Wrapper around the SDK's own mdbg_copyout() that detects fake-success (0 bytes
- * copied on execute-only XOM retail SELF pages) without raw syscalls or manual
- * ucred/caps manipulation. */
+ * copied on hypervisor-enforced XOM execute-only retail SELF pages).
+ * Returns: 0 = bytes read, -2 = XOM / 0-byte refusal (DO NOT fall back to DMAP
+ * ptwalk_read or the PS5 hypervisor will kernel-panic!), -1 = read error. */
 static int mdbg_copyout_safe(uint32_t pid, uint64_t addr, uint8_t *out, uint32_t len) {
     uint32_t i;
     if (!out || len == 0u)
@@ -242,18 +243,16 @@ static int mdbg_copyout_safe(uint32_t pid, uint64_t addr, uint8_t *out, uint32_t
         if (out[i] != 0x5au)
             return 0;
     }
-    return -1;
+    return -2;
 }
 #endif
 
 int proc_read(uint32_t pid, uint64_t addr, uint8_t *out, uint32_t len) {
 #ifndef HOST_TEST
-    if (mdbg_copyout_safe(pid, addr, out, len) == 0)
-        return 0;
-    if ((kernel_get_fw_version() & 0xffff0000u) >= 0x08400000u &&
-        ptwalk_read(pid, addr, out, len) == PTWALK_OK)
-        return 0;
-    return -1;
+    /* NEVER fall back to DMAP ptwalk_read() on retail XOM .text pages: the PS5
+     * hypervisor traps kernel DMAP access to execute-only signed SELF pages and
+     * triggers an immediate kernel panic (same rule as CheatRunner). */
+    return mdbg_copyout_safe(pid, addr, out, len);
 #else
     (void)pid; (void)addr; (void)out; (void)len;
     return -1;

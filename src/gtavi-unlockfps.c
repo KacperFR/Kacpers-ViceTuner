@@ -56,7 +56,7 @@ extern int vt_bridge_pause120_active(void);
 static inline int vt_bridge_pause120_active(void) { return 0; }
 #endif
 
-#define TOOL_VERSION "2.5.3"
+#define TOOL_VERSION "2.5.4"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -89,6 +89,7 @@ enum {
     EXIT_WRITE_FAIL = 7,
     EXIT_NO_PROC_LIST = 8,
     EXIT_MEM_NOT_READY = 9,
+    EXIT_XOM_PROTECTED = 10,
 };
 
 /* -------------------------------------------------------------- settings */
@@ -179,8 +180,9 @@ static int ctx_matches_site_fuzzy(const uint8_t cur[64], const struct patch_site
 
 static int verify_site_mode(uint32_t pid, uint64_t base, const struct patch_site *s, int exact_ctx) {
     uint8_t ctx[64];
-    if (proc_read(pid, base + s->rva - CTX_OFF, ctx, 64))
-        return -1;
+    int rc = proc_read(pid, base + s->rva - CTX_OFF, ctx, 64);
+    if (rc != 0)
+        return rc; /* -1 = unreadable, -2 = hypervisor XOM execute-only refusal */
     return (exact_ctx ? ctx_matches_site(ctx, s) : ctx_matches_site_fuzzy(ctx, s)) ? 1 : 0;
 }
 
@@ -437,7 +439,8 @@ static int resolve_dynamic_aob_profile(uint32_t pid, uint64_t base,
 }
 
 /* Returns: 1 = matches GTAVI (clean or already patched), 0 = mismatch,
- * -1 = memory not ready yet, -2 = base mapped but pages not faulted in while frozen. */
+ * -1 = memory not ready yet, -2 = base mapped but pages not faulted in while frozen,
+ * -3 = hypervisor XOM execute-only retail SELF (cannot read/patch .text on this FW). */
 static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                                 uint64_t *out_base, int is_frozen) {
     uint64_t base = 0;
@@ -447,6 +450,7 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
         if (!eboot_base(pid, &base)) {
             size_t pi, nprof = vt_profile_count();
             int saw_unreadable = 0;
+            int saw_xom = 0;
             for (pi = 0; pi < nprof; pi++) {
                 const struct vt_build_profile *prof = vt_profile_by_index(pi);
                 struct patch_site s0 = sites[0], s1 = sites[1];
@@ -456,6 +460,10 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                 r0 = verify_site_mode(pid, base, &s0, prof->exact_ctx);
                 if (r0 == 0 && prof->exact_ctx && aob_relocate_site(pid, base, &s0))
                     r0 = 1;
+                if (r0 == -2) {
+                    saw_xom = 1;
+                    continue;
+                }
                 if (r0 < 0) {
                     saw_unreadable = 1;
                     continue;
@@ -465,6 +473,10 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                 r1 = verify_site_mode(pid, base, &s1, prof->exact_ctx);
                 if (r1 == 0 && prof->exact_ctx && aob_relocate_site(pid, base, &s1))
                     r1 = 1;
+                if (r1 == -2) {
+                    saw_xom = 1;
+                    continue;
+                }
                 if (r1 < 0) {
                     saw_unreadable = 1;
                     continue;
@@ -477,7 +489,9 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                     return 1;
                 }
             }
-            if (!saw_unreadable) {
+            if (saw_xom && !saw_unreadable)
+                return -3;
+            if (!saw_unreadable && !saw_xom) {
                 if (resolve_dynamic_aob_profile(pid, base, sites)) {
                     *out_base = base;
                     return 1;
@@ -493,8 +507,6 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                 }
                 return 0;
             }
-            /* Retail PSN SELFs demand-page .text; if pid is SIGSTOP'd before pages fault in,
-             * yield quickly so SIGCONT lets the game fault them in instead of stalling 6 s. */
             if (is_frozen && ++unreadable_tries >= 5u)
                 return -2;
         }
@@ -1385,6 +1397,13 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     ps5_log_flush();
 
     match = verify_gtavi_process(pid, b->fps, &base, *frozen);
+    if (match == -3) {
+        notify("%s is XOM execute-only (retail PSN eboot). Needs a decrypted FSELF to patch.",
+               titleid);
+        logmsg("WARN", "%s .text is hypervisor XOM execute-only (mdbg returned 0 bytes); skipping DMAP to prevent kernel panic",
+               titleid);
+        return EXIT_XOM_PROTECTED;
+    }
     if (match == -2) {
         logmsg("INFO", "%s .text pages not faulted in yet (demand-paged SELF); resuming briefly to retry",
                titleid);
@@ -1815,6 +1834,11 @@ int main(void) {
 #endif
             first_session = 0;
             if (sess_rc == EXIT_OK) {
+                patched_pid = pid;
+                failed_pid = 0;
+                fail_tries = 0;
+                wait_tries = 0;
+            } else if (sess_rc == EXIT_XOM_PROTECTED) {
                 patched_pid = pid;
                 failed_pid = 0;
                 fail_tries = 0;
