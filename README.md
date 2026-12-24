@@ -13,15 +13,15 @@
 # Kacpers ViceTuner — Upgraded Custom Edition *(Pro FrameGen & PS5 14.23 / ElNino)*
 
 > [!CAUTION]
-> # 🛑 READ THIS BEFORE DOWNLOADING (PS5 14.23 USERS!) 🛑
+> # READ THIS BEFORE DOWNLOADING (PS5 14.xx USERS!) 
 >
-> ## ❌ THIS WILL **NOT** WORK ON NORMAL PSN / RETAIL DISC / NORMAL `.pkg` COPIES OF GTA VI ON PS5 **14.23**!
+> ##  THIS WILL **NOT** WORK ON NORMAL PSN / RETAIL DISC / NORMAL `.pkg` COPIES OF GTA VI ON PS5 **14.23**!
 >
 > ### Why? *(Explained super simply)*
 > Think of your PS5 like a house with **two locked doors**:
 >
-> 1. **Door #1 — The Kernel** *(our 14.23 jailbreak opens this door ✅)*
-> 2. **Door #2 — The Hypervisor** *(the big security boss above the PS5 — **14.23 does NOT have a hypervisor exploit**, so this door is still **LOCKED** 🔒)*
+> 1. **Door #1 — The Kernel** *(our 14.23 jailbreak opens this door )*
+> 2. **Door #2 — The Hypervisor** *(the big security boss above the PS5 — **14.23 does NOT have a hypervisor exploit**, so this door is still **LOCKED** )*
 >
 > When you run a **normal PSN / retail / official `.pkg`** copy of GTA VI (like retail `PPSA01547`):
 > - Sony puts the game's code inside a **locked glass box** (**XOM = Execute-Only Memory**) guarded by the **Hypervisor** (Door #2).
