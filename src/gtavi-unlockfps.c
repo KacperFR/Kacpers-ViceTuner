@@ -38,6 +38,7 @@
 #include <unistd.h>
 #include "fg_runtime.h"
 #include "build_profile.h"
+#include "skip_intro.h"
 #include "patch_data.h"
 #include "proc_io.h"
 #include "ps5_sys.h"
@@ -56,7 +57,7 @@ extern int vt_bridge_pause120_active(void);
 static inline int vt_bridge_pause120_active(void) { return 0; }
 #endif
 
-#define TOOL_VERSION "2.5.4"
+#define TOOL_VERSION "2.6.0"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -109,6 +110,7 @@ static struct vt_config g_cfg = {
     .lod_scale = DEFAULT_LOD_SCALE,
     .low_bvh = DEFAULT_LOW_BVH,
     .motion_blur = DEFAULT_MOTION_BLUR,
+    .close_fix = DEFAULT_CLOSE_FIX,
     .weather_fix = DEFAULT_WEATHER_FIX,
     .fg = DEFAULT_FG_PROBE,
 };
@@ -178,11 +180,66 @@ static int ctx_matches_site_fuzzy(const uint8_t cur[64], const struct patch_site
     return cur[CTX_OFF] == s->ctx[CTX_OFF] && cur[CTX_OFF + 1u] == s->ctx[CTX_OFF + 1u];
 }
 
+/* Checked memory read: pre-fills out with a sentinel and double-reads with a
+ * second sentinel if untouched. Detects FW 14.xx XOM (execute-only) segments
+ * where mdbg_copyout() returns 0 without copying any bytes (-2 = XOM untouched). */
+static int proc_read_checked(uint32_t pid, uint64_t addr, uint8_t *out, uint32_t len) {
+    uint32_t i;
+    int all_a = 1;
+    int rc;
+    if (!out || len == 0u)
+        return -1;
+    memset(out, 0x5a, len);
+    rc = proc_read(pid, addr, out, len);
+    if (rc != 0) {
+        memset(out, 0, len);
+        return rc; /* preserves -2 for XOM refusal and -1 for read error */
+    }
+    for (i = 0; i < len; i++) {
+        if (out[i] != 0x5au) {
+            all_a = 0;
+            break;
+        }
+    }
+    if (all_a) {
+        uint8_t check[64];
+        uint32_t clen = (len <= (uint32_t)sizeof(check)) ? len : (uint32_t)sizeof(check);
+        int all_b = 1;
+        memset(check, 0xa5, clen);
+        rc = proc_read(pid, addr, check, clen);
+        if (rc != 0) {
+            memset(out, 0, len);
+            return rc;
+        }
+        for (i = 0; i < clen; i++) {
+            if (check[i] != 0xa5u) {
+                all_b = 0;
+                break;
+            }
+        }
+        if (all_b) {
+            memset(out, 0, len);
+            return -2;
+        }
+    }
+    return 0;
+}
+
 static int verify_site_mode(uint32_t pid, uint64_t base, const struct patch_site *s, int exact_ctx) {
     uint8_t ctx[64];
-    int rc = proc_read(pid, base + s->rva - CTX_OFF, ctx, 64);
-    if (rc != 0)
-        return rc; /* -1 = unreadable, -2 = hypervisor XOM execute-only refusal */
+    unsigned i;
+    int all_zero = 1;
+    int rc = proc_read_checked(pid, base + s->rva - CTX_OFF, ctx, 64);
+    if (rc < 0)
+        return rc;
+    for (i = 0; i < 64u; i++) {
+        if (ctx[i] != 0u) {
+            all_zero = 0;
+            break;
+        }
+    }
+    if (all_zero)
+        return -2;
     return (exact_ctx ? ctx_matches_site(ctx, s) : ctx_matches_site_fuzzy(ctx, s)) ? 1 : 0;
 }
 
@@ -439,18 +496,16 @@ static int resolve_dynamic_aob_profile(uint32_t pid, uint64_t base,
 }
 
 /* Returns: 1 = matches GTAVI (clean or already patched), 0 = mismatch,
- * -1 = memory not ready yet, -2 = base mapped but pages not faulted in while frozen,
- * -3 = hypervisor XOM execute-only retail SELF (cannot read/patch .text on this FW). */
+ * -1 = memory not ready yet, -2 = execute-only XOM (mdbg read untouched or all-zero). */
 static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
-                                uint64_t *out_base, int is_frozen) {
+                                uint64_t *out_base, int vma_xo) {
     uint64_t base = 0;
     unsigned tries;
-    unsigned unreadable_tries = 0;
-    for (tries = 1; tries <= RESOLVE_TRIES; tries++) {
+    unsigned max_tries = vma_xo ? 8u : RESOLVE_TRIES;
+    for (tries = 1; tries <= max_tries; tries++) {
         if (!eboot_base(pid, &base)) {
             size_t pi, nprof = vt_profile_count();
             int saw_unreadable = 0;
-            int saw_xom = 0;
             for (pi = 0; pi < nprof; pi++) {
                 const struct vt_build_profile *prof = vt_profile_by_index(pi);
                 struct patch_site s0 = sites[0], s1 = sites[1];
@@ -458,12 +513,12 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                 s0.rva = prof->site1_rva;
                 s1.rva = prof->site2_rva;
                 r0 = verify_site_mode(pid, base, &s0, prof->exact_ctx);
+                if (r0 == -2) {
+                    *out_base = base;
+                    return -2;
+                }
                 if (r0 == 0 && prof->exact_ctx && aob_relocate_site(pid, base, &s0))
                     r0 = 1;
-                if (r0 == -2) {
-                    saw_xom = 1;
-                    continue;
-                }
                 if (r0 < 0) {
                     saw_unreadable = 1;
                     continue;
@@ -471,12 +526,12 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                 if (r0 != 1)
                     continue;
                 r1 = verify_site_mode(pid, base, &s1, prof->exact_ctx);
+                if (r1 == -2) {
+                    *out_base = base;
+                    return -2;
+                }
                 if (r1 == 0 && prof->exact_ctx && aob_relocate_site(pid, base, &s1))
                     r1 = 1;
-                if (r1 == -2) {
-                    saw_xom = 1;
-                    continue;
-                }
                 if (r1 < 0) {
                     saw_unreadable = 1;
                     continue;
@@ -489,17 +544,15 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                     return 1;
                 }
             }
-            if (saw_xom && !saw_unreadable)
-                return -3;
-            if (!saw_unreadable && !saw_xom) {
+            if (!saw_unreadable) {
                 if (resolve_dynamic_aob_profile(pid, base, sites)) {
                     *out_base = base;
                     return 1;
                 }
                 {
                     uint8_t b0[8] = {0}, b1[8] = {0};
-                    int rc0 = proc_read(pid, base + vt_profile_by_index(0)->site1_rva, b0, 8u);
-                    int rc1 = proc_read(pid, base + vt_profile_by_index(1)->site1_rva, b1, 8u);
+                    int rc0 = proc_read_checked(pid, base + vt_profile_by_index(0)->site1_rva, b0, 8u);
+                    int rc1 = proc_read_checked(pid, base + vt_profile_by_index(1)->site1_rva, b1, 8u);
                     logmsg("WARN", "eboot mismatch at base 0x%llx: p0[0x%x](rc=%d)=%02x%02x%02x%02x%02x%02x p1[0x%x](rc=%d)=%02x%02x%02x%02x%02x%02x",
                            (unsigned long long)base,
                            vt_profile_by_index(0)->site1_rva, rc0, b0[0], b0[1], b0[2], b0[3], b0[4], b0[5],
@@ -507,12 +560,129 @@ static int verify_gtavi_process(uint32_t pid, struct patch_site sites[2],
                 }
                 return 0;
             }
-            if (is_frozen && ++unreadable_tries >= 5u)
-                return -2;
         }
         usleep(RESOLVE_USEC);
     }
     return -1;
+}
+
+/* Read-only diagnostic helper called ONLY when XOM vtable fingerprinting fails:
+ * logs eboot VMA layout, exact per-profile vtable probe values, a bounded r--
+ * scan for the (PSSR::Execute, TAA2U::Execute) vtable pair (+0xa0 stride,
+ * +0x4200 code delta), and a read-only peek of Profile 0 RW globals. */
+static void xom_scan_relro_vtable_pair(uint32_t pid, uint64_t base,
+                                       uint32_t center_rva, unsigned *hits_logged) {
+    uint32_t lo = (center_rva > 0x20000u) ? ((center_rva - 0x20000u) & ~0xfffu) : 0u;
+    uint32_t hi = (center_rva + 0x20000u) & ~0xfffu;
+    uint64_t chunk[512 + 21]; /* 4 KB + 168 B overlap for +0xa0 pair lookup */
+    uint32_t cur;
+
+    for (cur = lo; cur < hi && *hits_logged < 4u; cur += 4096u) {
+        uint32_t rd = (uint32_t)sizeof(chunk);
+        uint32_t nq, i;
+        if (!verify_ro_data_range(pid, base, cur, rd))
+            continue;
+        if (proc_read_checked(pid, base + cur, (uint8_t *)chunk, rd) != 0)
+            continue;
+        nq = 4096u / 8u;
+        for (i = 0; i < nq && *hits_logged < 4u; i++) {
+            uint64_t q_pssr = chunk[i];
+            uint64_t q_taa  = chunk[i + (0xa0u / 8u)];
+            if (q_pssr < base + 0x05000000ull || q_pssr >= base + 0x07800000ull)
+                continue;
+            if (q_taa < q_pssr || q_taa - q_pssr < 0x3000ull || q_taa - q_pssr > 0x6000ull)
+                continue;
+            {
+                uint32_t pssr_vt = cur + i * 8u;
+                uint32_t taa_vt  = pssr_vt + 0xa0u;
+                uint64_t pssr_fn = q_pssr - base;
+                uint64_t taa_fn  = q_taa - base;
+                logmsg("INFO", "xom: diag pair pssr_vt=0x%x taa_vt=0x%x -> pssr_fn=0x%llx taa_fn=0x%llx (fn_gap=0x%llx, d_vt0=%+d, d_fn0=%+lld)",
+                       pssr_vt, taa_vt,
+                       (unsigned long long)pssr_fn, (unsigned long long)taa_fn,
+                       (unsigned long long)(taa_fn - pssr_fn),
+                       (int32_t)(pssr_vt - PSSR_EXEC_VTABLE_RVA),
+                       (long long)((int64_t)pssr_fn - (int64_t)PSSR_EXEC_RVA));
+                (*hits_logged)++;
+            }
+        }
+    }
+}
+
+static void xom_log_vtable_diagnostics(uint32_t pid, uint64_t base) {
+    size_t pi, nprof = vt_profile_count();
+    unsigned hits = 0u;
+    const struct vt_build_profile *p0 = vt_profile_by_index(0);
+
+    log_eboot_vmas(pid, base);
+    for (pi = 0; pi < nprof; pi++) {
+        const struct vt_build_profile *prof = vt_profile_by_index(pi);
+        uint64_t vt0 = 0ull, vt1 = 0ull;
+        int r0 = proc_read_checked(pid, base + prof->taa2u_exec_vtable_rva,
+                                   (uint8_t *)&vt0, sizeof(vt0));
+        int r1 = proc_read_checked(pid, base + prof->pssr_exec_vtable_rva,
+                                   (uint8_t *)&vt1, sizeof(vt1));
+        logmsg("INFO", "xom: profile %s vtable probe rc=(%d,%d) got=(0x%llx,0x%llx) rel=(0x%llx,0x%llx) want=(0x%x,0x%x)",
+               prof->name, r0, r1,
+               (unsigned long long)vt0, (unsigned long long)vt1,
+               (unsigned long long)(vt0 >= base ? vt0 - base : 0ull),
+               (unsigned long long)(vt1 >= base ? vt1 - base : 0ull),
+               prof->taa2u_exec_rva, prof->pssr_exec_rva);
+    }
+    xom_scan_relro_vtable_pair(pid, base, PSSR_EXEC_VTABLE_RVA, &hits);
+    if (hits == 0u && nprof > 1u)
+        xom_scan_relro_vtable_pair(pid, base, vt_profile_by_index(1)->pssr_exec_vtable_rva, &hits);
+    if (hits == 0u)
+        logmsg("INFO", "xom: diag pair scan found 0 candidates in +/-128KB RELRO windows");
+    if (p0 &&
+        verify_rw_scratch_page(pid, base, p0->g_target_frametime_us_rva, 4u) &&
+        verify_rw_scratch_page(pid, base, p0->g_min_frame_sec_rva, 8u) &&
+        verify_rw_scratch_page(pid, base, p0->g_lod_scale_rva, 4u) &&
+        verify_rw_scratch_page(pid, base, p0->g_motion_blur_rva, 1u)) {
+        uint32_t ft_us = 0u, min_u32 = 0u, lod_u32 = 0u;
+        uint8_t mb = 0xffu;
+        proc_read(pid, base + p0->g_target_frametime_us_rva, (uint8_t *)&ft_us, 4u);
+        proc_read(pid, base + p0->g_min_frame_sec_rva, (uint8_t *)&min_u32, 4u);
+        proc_read(pid, base + p0->g_lod_scale_rva, (uint8_t *)&lod_u32, 4u);
+        proc_read(pid, base + p0->g_motion_blur_rva, &mb, 1u);
+        logmsg("INFO", "xom: diag p0 rw peek: ft_us=%u min_sec=0x%08x lod=0x%08x mb=%u",
+               ft_us, min_u32, lod_u32, (unsigned)mb);
+    }
+}
+
+/* Safe XOM profile verification: identifies the GTA VI build purely from
+ * relocated upscaler vtable pointers in .data.rel.ro (r--), never reading .text.
+ * Returns: 1 = matched, 0 = mismatch (unmapped build), -1 = unreadable. */
+static int verify_gtavi_xom_vtables(uint32_t pid, uint64_t base) {
+    unsigned tries, any_nonzero_mismatches = 0u;
+    size_t pi, nprof = vt_profile_count();
+    for (tries = 1; tries <= RESOLVE_TRIES; tries++) {
+        int any_nonzero = 0;
+        for (pi = 0; pi < nprof; pi++) {
+            const struct vt_build_profile *prof = vt_profile_by_index(pi);
+            uint64_t vt0 = 0ull, vt1 = 0ull;
+            int r0 = proc_read_checked(pid, base + prof->taa2u_exec_vtable_rva,
+                                       (uint8_t *)&vt0, sizeof(vt0));
+            int r1 = proc_read_checked(pid, base + prof->pssr_exec_vtable_rva,
+                                       (uint8_t *)&vt1, sizeof(vt1));
+            if (r0 != 0 || r1 != 0)
+                continue;
+            if (vt0 == base + prof->taa2u_exec_rva &&
+                vt1 == base + prof->pssr_exec_rva) {
+                vt_profile_set(prof);
+                return 1;
+            }
+            if (vt0 != 0ull || vt1 != 0ull)
+                any_nonzero = 1;
+        }
+        if (any_nonzero && ++any_nonzero_mismatches >= 15u) {
+            xom_log_vtable_diagnostics(pid, base);
+            return 0;
+        }
+        usleep(RESOLVE_USEC);
+    }
+    xom_log_vtable_diagnostics(pid, base);
+    return any_nonzero_mismatches ? 0 : -1;
 }
 
 static int apply_site(uint32_t pid, uint64_t base, const struct patch_site *s,
@@ -653,6 +823,8 @@ int apply_weather_classic_fix(uint32_t pid, uint64_t base, int enable, int *alre
 }
 #endif
 
+#define MAX_SKIPPED 64u
+
 static int is_skipped_pid(const uint32_t *skipped, unsigned n, uint32_t pid) {
     unsigned i;
     for (i = 0; i < n; i++)
@@ -661,9 +833,31 @@ static int is_skipped_pid(const uint32_t *skipped, unsigned n, uint32_t pid) {
     return 0;
 }
 
+static void prune_skipped_pids(uint32_t *skipped, unsigned *n,
+                               const struct eboot_proc *procs, unsigned proc_n) {
+    unsigned i, j, keep = 0;
+    for (i = 0; i < *n; i++) {
+        int alive = 0;
+        for (j = 0; j < proc_n; j++) {
+            if (procs[j].pid == skipped[i]) {
+                alive = 1;
+                break;
+            }
+        }
+        if (alive)
+            skipped[keep++] = skipped[i];
+    }
+    *n = keep;
+}
+
 static void add_skipped_pid(uint32_t *skipped, unsigned *n, uint32_t pid) {
-    if (*n < MAX_EBOOTS && !is_skipped_pid(skipped, *n, pid))
-        skipped[(*n)++] = pid;
+    if (is_skipped_pid(skipped, *n, pid))
+        return;
+    if (*n >= MAX_SKIPPED) {
+        memmove(skipped, skipped + 1, (MAX_SKIPPED - 1u) * sizeof(uint32_t));
+        *n = MAX_SKIPPED - 1u;
+    }
+    skipped[(*n)++] = pid;
 }
 
 static int is_wanted_title(const char *tid) {
@@ -689,6 +883,7 @@ struct patch_bundle {
     struct patch_site hz[9];
     struct patch_site out[3];
     struct patch_site pro_rt_half[4];
+    struct patch_site close_fix;
     struct patch_site pro_taa2u;
     struct patch_site low_shadows;
     struct patch_site low_shadows2;
@@ -825,6 +1020,8 @@ static void format_opt_flags(char *buf, size_t sz, int hz_active, int fg_active)
         len += (size_t)snprintf(buf + len, sz - len, ", FrameGen");
     else if (g_cfg.lfc && hz_active == 1)
         len += (size_t)snprintf(buf + len, sz - len, ", VRR-LFC");
+    if (g_cfg.close_fix && vt_profile_get()->close_fix_rva)
+        len += (size_t)snprintf(buf + len, sz - len, ", CloseFix");
     if (g_cfg.weather_fix)
         len += (size_t)snprintf(buf + len, sz - len, ", WeatherFix");
 }
@@ -1090,6 +1287,20 @@ static void build_patches(struct patch_bundle *b) {
     b->pro_rt_half[3].patch[1] = 0xff;
     memset(b->pro_rt_half[3].patch + 2, 0x90, 4);
 
+    /* Close-game CE-108255-1 fix (opt-in for 01.000-01.002; 0 on 01.003+):
+     * 0x65742c0 (7B): lea rbx, [rbp-0x1ac] -> xor ebx, ebx; jmp 0x6574710 */
+    b->close_fix.name = "close_fix";
+    b->close_fix.rva = prof->close_fix_rva;
+    b->close_fix.len = CLOSE_FIX_LEN;
+    b->close_fix.ctx = CLOSE_FIX_CTX;
+    b->close_fix.patch[0] = 0x31;
+    b->close_fix.patch[1] = 0xdb;
+    b->close_fix.patch[2] = 0xe9;
+    b->close_fix.patch[3] = 0x49;
+    b->close_fix.patch[4] = 0x04;
+    b->close_fix.patch[5] = 0x00;
+    b->close_fix.patch[6] = 0x00;
+
     /* PS5 Pro PSSR -> TAA2U switch: */
     b->pro_taa2u.name = "pro_taa2u";
     b->pro_taa2u.rva = prof->pro_taa2u_rva;
@@ -1206,19 +1417,20 @@ static void build_patches(struct patch_bundle *b) {
 
 static uint32_t g_active_pid = 0;
 static uint64_t g_active_base = 0;
-
-#ifndef HOST_TEST
-static int g_lfc_ready = 0;      /* VRR LFC may go into the running game (see start_lfc) */
+static int      g_xom_mode = 0;
 
 static void sync_from_vt_config(const struct vt_config *c) {
     g_cfg = *c;
-    if (g_cfg.fg == 1u && g_cfg.refresh_hz == REFRESH_HZ_60 && g_cfg.fps > 30u &&
-        g_cfg.fg_target_fps == 0u) {
-        logmsg("INFO", "fg=1 on 60 Hz display: clamping base fps %u -> 30 for 30->60 FrameGen",
+    if (!g_xom_mode && g_cfg.fg == 1u && g_cfg.refresh_hz == REFRESH_HZ_60 &&
+        g_cfg.fps > 30u && g_cfg.fg_target_fps == 0u) {
+        logmsg("INFO", "fg=1 with refresh_hz=60: clamping base fps %u -> 30 for 30->60 FrameGen",
                g_cfg.fps);
         g_cfg.fps = 30u;
     }
 }
+
+#ifndef HOST_TEST
+static int g_lfc_ready = 0;      /* VRR LFC may go into the running game (see start_lfc) */
 
 /* VRR LFC (lfc=1) holds the flip rate only in sessions where FrameGen runtime
  * is NOT installed (both share the libc.prx executable tail & VideoOut GOT slots,
@@ -1269,6 +1481,11 @@ static void start_lfc(uint32_t pid, uint64_t base, int hz_active, int already_op
 static void on_vt_cfg_change(const struct vt_config *c, int live_only) {
     sync_from_vt_config(c);
     if (live_only && g_active_pid && g_active_base) {
+        if (g_xom_mode) {
+            logmsg("INFO", "vt: applied live XOM data-only config (fps=%u, mb=%u, lod=%u%%)",
+                   g_cfg.fps, g_cfg.motion_blur, g_cfg.lod_scale ? g_cfg.lod_scale : 100u);
+            return;
+        }
         int paused120 = vt_bridge_pause120_active();
         apply_lfc(g_active_pid, g_active_base);
         update_live_globals(g_active_pid, g_active_base);
@@ -1383,31 +1600,137 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     int fps_alr = 0, already_ts = 0, already_ts2 = 0;
     int taa2u_applied = 0, taa2u_alr = 0;
     int hz_alr = 0, force120_hooked = 0, force120_alr = 0, hz_active = 0;
-    int out_alr = 0, rt_half_alr = 0;
+    int out_alr = 0, rt_half_alr = 0, close_alr = 0;
     int weather_alr = 0, pro_taa2u_alr = 0, low_shad_alr = 0, low_shad2_alr = 0, rt_shad_alr = 0;
     int low_refl_alr = 0, low_vol_alr = 0, lod_alr = 0, low_bvh_alr = 0, mb_alr = 0;
     int fg_probe_hooked = 0, fg_probe_alr = 0;
     unsigned long found_ms = elapsed_ms();
     char flags[160];
-    int match;
+    uint32_t text_prot = 0u;
+    int is_xom = 0, match = 0;
 
+    g_xom_mode = 0;
     fg_host_reset_session();
     logmsg("OK", "found %s pid %u%s, verifying eboot...", titleid, pid,
            already_open ? " (already open)" : "");
     ps5_log_flush();
 
-    match = verify_gtavi_process(pid, b->fps, &base, *frozen);
-    if (match == -3) {
-        notify("%s is XOM execute-only (retail PSN eboot). Needs a decrypted FSELF to patch.",
-               titleid);
-        logmsg("WARN", "%s .text is hypervisor XOM execute-only (mdbg returned 0 bytes); skipping DMAP to prevent kernel panic",
-               titleid);
-        return EXIT_XOM_PROTECTED;
+    /* Resolve eboot base first so we can check .text VMA protection before reading .text.
+     * On FW 14.xx retail copies without kstuff, .text is hardware execute-only (XOM, prot=0x4):
+     * mdbg_copyout returns 0 without copying bytes, and DMAP access triggers SYSTEM_XO_VIOLATION. */
+    {
+        unsigned tries;
+        for (tries = 1; tries <= RESOLVE_TRIES; tries++) {
+            if (!eboot_base(pid, &base) && base != 0ull)
+                break;
+            usleep(RESOLVE_USEC);
+        }
     }
-    if (match == -2) {
-        logmsg("INFO", "%s .text pages not faulted in yet (demand-paged SELF); resuming briefly to retry",
-               titleid);
-        return EXIT_MEM_NOT_READY;
+    if (!base) {
+        notify("couldn't read %s memory. Nothing changed.", titleid);
+        return EXIT_NO_TARGET;
+    }
+
+    /* Even on decrypted FPKG/FSELF builds, GTA VI PH[0] carries ELF PF_X without PF_R,
+     * so KERN_PROC_VMMAP can report prot=0x4 even when mdbg_copyout() can read plaintext
+     * .text cleanly (#129/#132). Probe via safe read-only mdbg_copyout() first (NEVER DMAP),
+     * and only fall back to XOM Data-Only mode if .text is actually unreadable. */
+    {
+        int vma_xo = check_eboot_text_xom(pid, base, &text_prot);
+        match = verify_gtavi_process(pid, b->fps, &base, vma_xo);
+        if (match == 1) {
+            if (vma_xo)
+                logmsg("OK", "xom: .text VMA prot=0x%x is readable via mdbg (FSELF/FPKG); using Full mode",
+                       text_prot);
+            is_xom = 0;
+        } else if (match == -2 || vma_xo) {
+            logmsg("WARN", "xom: .text unreadable via mdbg (vma_prot=0x%x, match=%d); switching to safe XOM Data-Only mode",
+                   text_prot, match);
+            is_xom = 1;
+        }
+    }
+
+    if (is_xom) {
+        /* Safe XOM Data-Only path (FW 14.xx retail without kstuff):
+         * NEVER read/write .text or executable PRX caves (prevents CE-118528-5 / SYSTEM_XO_VIOLATION).
+         * Resume process first so rtld completes .data.rel.ro vtable relocations. */
+#ifndef HOST_TEST
+        if (*frozen) {
+            if (kill((pid_t)pid, SIGCONT))
+                logmsg("WARN", "SIGCONT to pid %u failed", pid);
+            *frozen = 0;
+        }
+#endif
+        int xm = verify_gtavi_xom_vtables(pid, base);
+        if (xm != 1) {
+            notify("%s .text is execute-only (retail XOM / no FSELF) and this build is not mapped yet (supported: 01.000-01.002 & 01.003.001).",
+                   titleid);
+            logmsg("WARN", "xom: .text prot=0x%x and vtable fingerprint did not match any supported profile (rc=%d)",
+                   text_prot, xm);
+            return EXIT_NO_TARGET;
+        }
+        const struct vt_build_profile *prof = vt_profile_get();
+        logmsg("OK", "GTAVI verified via XOM vtables: %s pid %u base 0x%llx (profile: %s)",
+               titleid, pid, (unsigned long long)base, prof->name);
+        if (!verify_rw_scratch_page(pid, base, prof->g_target_frametime_us_rva, 4u) ||
+            !verify_rw_scratch_page(pid, base, prof->g_requested_framelock_rva, 4u) ||
+            !verify_rw_scratch_page(pid, base, prof->g_min_frame_sec_rva, 8u) ||
+            !verify_rw_scratch_page(pid, base, prof->g_motion_blur_rva, 4u) ||
+            (prof->g_lod_scale_rva && !verify_rw_scratch_page(pid, base, prof->g_lod_scale_rva, 4u))) {
+            notify("XOM mode: game data segment not writable; skipping writes for safety.");
+            logmsg("WARN", "xom: target rw- globals failed VMA check; aborting safely");
+            return EXIT_NO_TARGET;
+        }
+        g_xom_mode = 1;
+#ifndef HOST_TEST
+        /* Undo any pre-attach fg=1 + refresh_hz=60 FPS clamp since FrameGen cannot run in XOM (#131). */
+        sync_from_vt_config(vt_bridge_config());
+#endif
+        update_live_globals(pid, base);
+#ifndef HOST_TEST
+        g_active_pid = pid;
+        g_active_base = base;
+        vt_bridge_attach_ex(pid, base, 1);
+        {
+            uint32_t fps_lo = 0u, fps_hi = 0u;
+            uint32_t hint = prof->fwtimer_sys_hint_rva ? prof->fwtimer_sys_hint_rva : prof->fwtimer_sys_rva;
+            if (hint >= 0x10000u) {
+                uint32_t lo = (hint - 0x10000u) & ~0xfffu;
+                uint32_t sz = 0x20000u; /* covers both fwTimer & CSettingsManager + fallback scan */
+                if (verify_rw_scratch_page(pid, base, lo, sz)) {
+                    fps_lo = lo;
+                    fps_hi = lo + sz;
+                }
+            }
+            if (fps_hi == 0u && prof->fwtimer_sys_rva != 0u) {
+                uint32_t lo = prof->fwtimer_sys_rva;
+                uint32_t hi = prof->fwtimer_sys_rva + 28u;
+                if (prof->settings_mgr_ptr_rva != 0u) {
+                    if (prof->settings_mgr_ptr_rva < lo)
+                        lo = prof->settings_mgr_ptr_rva;
+                    if (prof->settings_mgr_ptr_rva + 8u > hi)
+                        hi = prof->settings_mgr_ptr_rva + 8u;
+                }
+                if (verify_rw_scratch_page(pid, base, lo, hi - lo)) {
+                    fps_lo = lo;
+                    fps_hi = hi;
+                } else if (verify_rw_scratch_page(pid, base, prof->fwtimer_sys_rva, 28u)) {
+                    fps_lo = prof->fwtimer_sys_rva;
+                    fps_hi = prof->fwtimer_sys_rva + 28u;
+                }
+            }
+            vt_bridge_set_xom_fps_scan(fps_lo, fps_hi);
+        }
+        vt_bridge_set_compat(0, 0, titleid);
+        vt_bridge_set_drs_bounds(0u, 0u);
+#endif
+        notify("XOM Data-Only mode (retail XOM): %u FPS, Motion Blur & LOD Scale active. Full mode needs FSELF/dump.",
+               g_cfg.fps);
+        logmsg("OK", "xom: attached in safe Data-Only mode (%s, target %u FPS, mb=%u, lod=%u%%) in %lu ms",
+               prof->name, g_cfg.fps, g_cfg.motion_blur,
+               g_cfg.lod_scale ? g_cfg.lod_scale : 100u, elapsed_ms() - found_ms);
+        ps5_log_flush();
+        return EXIT_OK;
     }
     if (match == 0) {
         notify("%s eboot bytes do not match supported build. Nothing changed.",
@@ -1428,6 +1751,14 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     const struct vt_build_profile *prof = vt_profile_get();
     logmsg("OK", "GTAVI verified: %s pid %u base 0x%llx (profile: %s)", titleid, pid,
            (unsigned long long)base, prof->name);
+    if (g_cfg.skip_intro) {
+        if (already_open || !*frozen)
+            logmsg("INFO", "skip_intro: launch the game after ViceTuner to skip the logo");
+        else if (apply_skip_intro(pid, base, prof->intro_logo_rva))
+            logmsg("OK", "skip_intro: Rockstar logo patch active");
+        else
+            logmsg("WARN", "skip_intro: logo patch unavailable for %s", prof->name);
+    }
     int rw_scratch_ok = (prof->vt_tc_shm_rva != 0u) &&
                         verify_rw_scratch_page(pid, base, prof->vt_tc_shm_rva, 0x1000u);
 
@@ -1561,6 +1892,12 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     apply_optional_site(pid, base, &b->timestep, &already_ts);
     apply_optional_site(pid, base, &b->timestep2, &already_ts2);
 
+    if (g_cfg.close_fix) {
+        if (prof->close_fix_rva)
+            apply_optional_site(pid, base, &b->close_fix, &close_alr);
+        else
+            logmsg("INFO", "close_fix: not needed on build %s (fixed natively in 01.003); skipping", prof->name);
+    }
     if (g_cfg.weather_fix && prof->has_weather_classic)
         apply_weather_classic_fix(pid, base, 1, &weather_alr);
 
@@ -1658,8 +1995,8 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
 #endif
     if (fps_alr && (!g_cfg.res_pct || taa2u_alr) &&
         (!hz_active || (hz_alr && force120_alr)) && (!g_cfg.output_res || out_alr) &&
-        (!g_cfg.pro_rt_half || rt_half_alr) && (!g_cfg.weather_fix || weather_alr) &&
-        (!g_cfg.pro_taa2u || pro_taa2u_alr) && (!g_cfg.low_shadows || low_shad_alr) &&
+        (!g_cfg.pro_rt_half || rt_half_alr) && (!g_cfg.close_fix || !prof->close_fix_rva || close_alr) &&
+        (!g_cfg.weather_fix || weather_alr) && (!g_cfg.pro_taa2u || pro_taa2u_alr) && (!g_cfg.low_shadows || low_shad_alr) &&
         (g_cfg.low_shadows < 2 || low_shad2_alr) && (g_cfg.low_shadows < 3 || rt_shad_alr) &&
         (!g_cfg.low_reflections || low_refl_alr) && (!g_cfg.low_volumetric || low_vol_alr) &&
         (!g_cfg.lod_scale || lod_alr) && (!g_cfg.low_bvh || low_bvh_alr) &&
@@ -1687,7 +2024,7 @@ static int need_fast_poll(void) {
 }
 
 static int need_early_freeze(void) {
-    return need_fast_poll() || g_cfg.refresh_hz != REFRESH_HZ_60 || g_cfg.output_res != 0 ||
+    return need_fast_poll() || g_cfg.skip_intro || g_cfg.refresh_hz != REFRESH_HZ_60 || g_cfg.output_res != 0 ||
            g_cfg.pro_rt_half != 0 || g_cfg.pro_taa2u != 0 || g_cfg.low_shadows != 0 ||
            g_cfg.low_reflections != 0 || g_cfg.low_volumetric != 0 || g_cfg.lod_scale != 0 ||
            g_cfg.low_bvh != 0 || g_cfg.motion_blur == 0 || g_cfg.fg != 0 || g_cfg.weather_fix != 0;
@@ -1696,7 +2033,7 @@ static int need_early_freeze(void) {
 int main(void) {
     struct patch_bundle patches;
     struct eboot_proc procs[MAX_EBOOTS];
-    uint32_t skipped[MAX_EBOOTS];
+    uint32_t skipped[MAX_SKIPPED];
     unsigned skipped_n = 0, proc_n = 0, i;
     uint32_t patched_pid = 0, failed_pid = 0;
     unsigned poll = 0, fail_tries = 0, wait_tries = 0;
@@ -1768,6 +2105,7 @@ int main(void) {
             patched_pid = 0;
             g_active_pid = 0;
             g_active_base = 0;
+            g_xom_mode = 0;
 #ifndef HOST_TEST
             g_lfc_ready = 0;
             vt_bridge_detach();
@@ -1780,6 +2118,7 @@ int main(void) {
             sleep(1);
             continue;
         }
+        prune_skipped_pids(skipped, &skipped_n, procs, proc_n);
 
         for (i = 0; i < proc_n; i++) {
             if (is_skipped_pid(skipped, skipped_n, procs[i].pid))

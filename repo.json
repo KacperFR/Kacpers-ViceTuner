@@ -7,7 +7,7 @@
       "name": "Kacpers ViceTuner",
       "filename": "KacpersViceTuner_v2.5.4.elf",
       "url": "https://github.com/KacperFR/Kacpers-ViceTuner/releases/download/v2.5.4/KacpersViceTuner_v2.5.4.elf",
-      "description": "Kacpers ViceTuner v2.5.0 (PS5 14.23 / ElNino Pro FG Edition): Adaptive FG Output FPS Cap, Auto-Bypass Floor, Live GPU Anti-Ghosting, Universal HUD Guard, Scene-Cut Guard, Pacing Stability Modes, Split-Screen Compare, 120 Hz, PS5 ReShade & Live Tuner",
+      "description": "Kacpers ViceTuner v2.6.0 (PS5 14.00–14.42 / ElNino Pro FG Edition + upstream v2.4.3b): Retail GTA VI XOM Data-Only Mode, FW 14.xx FPKG Full Mode & FG cave fixes, Skip Intro, Close Fix, Adaptive FG Output FPS Cap, Auto-Bypass Floor, Live GPU Anti-Ghosting, Universal HUD Guard, Scene-Cut Guard, Split-Screen Compare, 120 Hz, PS5 ReShade & Live Tuner",
       "version": "v2.5.4",
       "last_update": "2026-12-24",
       "category": "Game Patches",

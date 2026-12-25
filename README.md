@@ -12,32 +12,19 @@
 
 # Kacpers ViceTuner — Upgraded Custom Edition *(Better FrameGen & PS5 14.00–14.42 / ElNino)*
 
-> [!CAUTION]
-> # READ THIS BEFORE DOWNLOADING (PS5 14.00–14.42 USERS!) 
+> [!IMPORTANT]
+> # PS5 14.00–14.42 COMPATIBILITY GUIDE (RETAIL PSN / DISC vs. DECRYPTED FSELF / FPKG!)
 >
-> ##  THIS WILL **NOT** WORK ON NORMAL PSN / RETAIL DISC / NORMAL `.pkg` COPIES OF GTA VI ON PS5 **14.00–14.42**!
+> ## ✅ **GOOD NEWS (`v2.6.0` / upstream `v2.4.3b`):** RETAIL PSN & DISC COPIES OF GTA VI NOW WORK VIA **SAFE XOM DATA-ONLY MODE**!
 >
-> ### Why? *(Explained super simply)*
-> Think of your PS5 like a house with **two locked doors**:
+> On PS5 **14.00–14.42**, normal PSN / retail disc eboots still have hardware **XOM (Execute-Only Memory)** on `.text` (code), so no payload can patch executable code without a hypervisor exploit — **however, `v2.6.0` automatically switches to Safe XOM Data-Only Mode (RAM-only data patching, zero crashes / zero kernel panics)** on retail copies (`01.000`–`01.002` & `01.003.001`) AND automatically detects readable **FW 14.xx FPKGs** (`prot=0x4` with `kstuff-ng` / `ElKerninoStuff`) to run in **Full Mode + Pro FrameGen**!
 >
-> 1. **Door #1 — The Kernel** *(our 14.00–14.42 jailbreak opens this door )*
-> 2. **Door #2 — The Hypervisor** *(the big security boss above the PS5 — **14.00–14.42 does NOT have a hypervisor exploit**, so this door is still **LOCKED** )*
+> ### Quick Check: What works on my GTA VI copy on PS5 14.00–14.42?
 >
-> When you run a **normal PSN / retail / official `.pkg`** copy of GTA VI (like retail `PPSA01547`):
-> - Sony puts the game's code inside a **locked glass box** (**XOM = Execute-Only Memory**) guarded by the **Hypervisor** (Door #2).
-> - The PS5 can **play** the game inside the box, **but NO payload on 14.00–14.42 is allowed to look inside or edit the code** — not Kacpers ViceTuner, not original ViceTuner, not CheatRunner, nothing!
-> - If a payload tries to force its way into that locked box on 14.00–14.42, the **Hypervisor immediately shuts down / crashes your PS5** (kernel panic).
-> - That's why `v2.5.4+` stops safely and shows:
->   `PPSA01547 is XOM execute-only (retail PSN eboot). Needs a decrypted FSELF to patch.`
->
-> ### Quick Check: Will it work on my GTA VI on 14.00–14.42?
->
-> | Your GTA VI copy on PS5 14.00–14.42 | Works? | Why? |
+> | Your GTA VI copy on PS5 14.00–14.42 | Mode | What Works |
 > |---|---|---|
-> | **Normal PSN / Retail Disc / Official `.pkg`** *(encrypted retail eboot)* | ❌ **NO** | Hypervisor XOM locks the game code. Impossible on 14.00–14.42 without a hypervisor exploit. |
-> | **Decrypted /.FPKG /FSELF build** *(unencrypted eboot, e.g. decrypted dump)* | ✅ **YES** | No XOM lock on the game code, so ViceTuner can read and patch it cleanly! |
->
-> **TL;DR:** If you bought GTA VI normally from PSN and you are on **PS5 14.00–14.42**, **ViceTuner cannot patch it** until a hypervisor exploit exists for 14.00–14.42 (or unless you run a **decrypted FSELF** copy). **Please do not open an issue for `XOM execute-only` on retail PSN copies — it is a PS5 hardware/hypervisor limitation on 14.00–14.42, not a bug in ViceTuner!**
+> | **Normal PSN / Retail Disc / Official `.pkg`** *(hardware XOM `.text`, `01.000`–`01.002` & `01.003.001`)* | 🟡 **Safe XOM Data-Only Mode** | ✅ Live **FPS Cap (`30 / 40 / 60 FPS`)** with normal 1.0x speed, live **FPS Counter & Frame-Time Graph**, **Motion Blur**, **LOD Scale**, **Auto-FPS Dynamic LOD**, **Low Shadows (T1–T3)**, **Low Reflections**, **Low Volumetrics**, **Low RT BVH**, and **PS5 Pro Live PSSR Render Scale (`50% / 59% / 67%`) & Half-Res RT** *(toggle graphics tweaks in Web UI once in-game)*.<br>❌ Pro FrameGen, VRR LFC, 120 Hz hook, ReShade, Camera FOV, Skip Intro & Weather Fix still require decrypted `.text` (Full Mode). |
+> | **Decrypted FPKG / FSELF build** *(e.g. `kstuff-ng` / `ElKerninoStuff` / decrypted dump)* | ✅ **Full Mode (100% Unlocked)** | ✅ Everything: **Pro FrameGen Suite** (Smooth 2x/3x, MOTION 2x, Low-Lat, Adaptive Cap, Anti-Ghosting, HUD Guard, Scene-Cut Guard, Split-Screen), **VRR LFC**, **120 Hz**, **DRS**, **PS5 ReShade**, **Camera FOV/Ultrawide**, **Skip Intro**, **Close Game Fix**, **Dynamic Weather**, **DualSense Shortcuts** & **Auto-AOB**. |
 
 ---
 
@@ -49,10 +36,12 @@
 
 ### Why Kacpers ViceTuner vs. Original ViceTuner?
 
-| Upgrade | Original ViceTuner | **Kacpers ViceTuner `v2.5.4` (Pro FG)** |
+| Upgrade | Original ViceTuner (`v2.4.3b`) | **Kacpers ViceTuner `v2.6.0` (Pro FG + `v2.4.3b` Sync)** |
 |---|---|---|
 | **Overall Frame Generation Quality** | Standard baseline FG | **Noticeably better than original** — cleaner motion, tighter pacing, less ghosting & smarter guards |
-| **PS5 FW 14.00–14.42 (`BreadJS/elnino`)** | Not supported | **Full support from 14.00 to 14.42** (`crt1.o` 14.xx offsets, DMAP `vm_pmap` write & safe XOM detection) |
+| **Retail PSN / Disc GTA VI (XOM Data-Only Mode)** | Supported (`v2.4.3b`) | **Included (`v2.6.0`)** — safe RAM-only FPS Cap (`30/40/60`), live telemetry, Motion Blur, LOD, Shadows/Reflections/Volumetrics/BVH & Pro PSSR Render Scale |
+| **FW 14.xx FPKG Full Mode & FG Cave Fix** | Supported (`v2.4.3b`) | **Included (`v2.6.0`)** — safe read-only `.text` probe + `prot=0x4` `libc.prx` cave fix + DMAP `vm_pmap` 14.23+ & Auto-AOB |
+| **Skip Intro (`skip_intro`) & Close Fix (`close_fix`)** | Supported (`v2.4.3b`) | **Included (`v2.6.0`)** — opt-in Rockstar startup logo skip + opt-in `01.000`–`01.002` exit crash fix |
 | **Adaptive FG Output FPS Cap (`fg_target_fps`)** | Fixed 2x / 3x only (45 FPS -> 90 FPS) | **Exact target cap** (`48/60/72/80/90/100/120` — e.g. 45 real FPS + 2x + Cap 60 = **locked 60 FPS**) |
 | **Auto-Bypass Base FPS Floor (`fg_min_fps`)** | None (stutters compound on dips) | **Automatic bypass** below `20–40` real FPS so heavy scenes stay smooth |
 | **Live GPU Anti-Ghosting (`fg_anti_ghost`)** | Fixed shader thresholds | **4 live GPU profiles** (`Balanced`, `Strict`, `Ultra Clean`, `Fluid`) across every FG mode |
@@ -60,9 +49,18 @@
 | **Scene-Cut & Fast-Pan Guard (`fg_scene_cut`)** | Fixed 1200 px MV limit | **Live MV spike clamping** (`OFF / 1200 px`, `Balanced / 320 px`, `Strict / 180 px`) — no cut flashes or whip-pan smear |
 | **Pacing Stability Mode (`fg_pacing`)** | Single EMA pacing curve | **3 live modes** (`Adaptive` VRR, `Strict Stable` anti-judder for fixed-Hz TVs, `Snappy` fast recovery) |
 | **Live Split-Screen & Guard Debug (`fg_debug`)** | None | **Real-time GPU Split-Screen** (Native vs FG) + **Motion/Guard Tint** visualizer |
-| **Web UI & 1-Click Presets (`:6160`)** | Standard UI | **Upgraded Miami-Neon Pro UI**, live FG Engine Status bar & **Adaptive 60 Cap / 40→80 Clean FG / Zero-Lag Action** presets |
+| **Web UI & 1-Click Presets (`:6160`)** | Standard UI | **Upgraded Miami-Neon Pro UI**, XOM Quick Tuning panel, live FG Engine Status bar & **Adaptive 60 Cap / 40→80 Clean FG / Zero-Lag Action** presets |
 
-### What's New in Kacpers ViceTuner v2.5.x (Pro FrameGen Edition)
+### What's New in Kacpers ViceTuner `v2.6.0` *(Synced with Upstream `v2.4.3` + `v2.4.3b`)*
+- **Retail PSN & Disc GTA VI Support — Safe XOM Data-Only Mode:** Automatically detects hardware execute-only `.text` on retail PSN/disc copies (`01.000`–`01.002` & `01.003.001`), verifies builds safely via read-only vtables (never DMAP-reading XOM pages), and unlocks live **30 / 40 / 60 FPS**, **Live FPS Counter & Frame-Time Graph**, **Motion Blur**, **LOD Scale**, **Auto-FPS Dynamic LOD**, **Low Shadows (`T1`–`T3`)**, **Low Reflections**, **Low Volumetrics**, **Low RT BVH**, and **PS5 Pro Live PSSR Render Scale (`50% / 59% / 67%`) & Half-Res RT** via `CSettingsManager` with zero crashes.
+- **Full Mode & Frame Generation Fixed on FW 14.xx FPKGs (`#129`, `#132`):** Installed PS5 FPKGs (e.g. FW 14.23 / 14.40 / 14.42 with `kstuff-ng` / `ElKerninoStuff`) whose `.text` carries `prot=0x4` now run a safe read-only `mdbg_copyout` check first and automatically launch in **Full Mode** with **Pro FrameGen** and **VRR LFC** — plus fixed `libc.prx` code-cave detection (removes the false `"Occupied .text cave / VI-Patch"` warning).
+- **New Optional `Skip Intro` Toggle (`skip_intro=1`, `#115`):** Opt-in switch in **Tuning → Graphics, Memory & Extras → Skip Intro** (OFF by default; Full Mode / FSELF only) to skip the Rockstar logo movie on game startup without affecting in-game cutscenes. *(Credits: `giusepper11`, `ZiZc3` & `VI-Patch` contributors, `lowbit`)*
+- **Restored Opt-In `Close Game Fix` (`close_fix=1`):** Re-added opt-in `CE-108255-1` exit crash fix for users on older `01.000`–`01.002` builds (auto-skipped on `01.003+`).
+- **PS5 Pro XOM Loading-Screen Crash Fix (`#132`):** No longer auto-triggers `CSettingsManager::ApplySettings` during boot/loading from leftover Full-Mode configs; live XOM graphics & Pro PSSR Render Scale tweaks apply cleanly when toggled in the Web UI once in-game.
+- **XOM `fg=1 + refresh_hz=60` Cap Fix (`#131`) & Background Log Spam Fix (`#130`):** XOM Data-Only Mode no longer falsely clamps your FPS cap to 30 when `fg=1` is saved, and exited processes are now pruned from the skipped PID list so `vicetuner.log` never floods after opening 16+ apps.
+- **Better XOM Build-Mismatch Diagnostics:** Logs safe read-only VMA/vtable diagnostics in `/data/vicetuner/vicetuner.log` if an unmapped retail build is detected.
+
+### Kacpers ViceTuner Pro FrameGen Features (`v2.5.x` — All Preserved in `v2.6.0`)
 - **Full PS5 FW 14.00–14.42 (`BreadJS/elnino`) Support & Safe XOM Guard (`v2.5.4`):** Rebuilds `ps5-payload-sdk`'s `crt1.o` from commit `dfcd88c` (adding full **14.00–14.42** kernel offsets including `14.23` / `14.40` / `14.42` and `kernel_procio`/`rtld` fixes), probes `vm_pmap + 0x20` (`0x308` on 14.23+) first in DMAP `ptwalk`, adds RIP-tolerant Auto-AOB support for shifted decrypted builds, and safely detects hypervisor-locked XOM retail PSN eboots without kernel-panicking.
 - **Superior Frame Generation vs. Original:** Upgrades the core FG pipeline with live GPU anti-ghosting, universal HUD protection, scene-cut guards, adaptive capping, and better pacing—making it visibly cleaner and smoother than the original ViceTuner.
 - **Adaptive FG Output FPS Cap (`fg_target_fps`):** Set a live target output ceiling (`OFF`, `48`, `60`, `72`, `80`, `90`, `100`, `120` in Web UI or `40..120` in `config.txt`) so FrameGen only generates the frames needed to reach your target FPS—e.g. at **45 real FPS** with **2x FG** and `fg_target_fps=60`, it generates 15 FG frames/s for **60 FPS** instead of jumping to 90 FPS (and at 60+ real FPS passes native frames straight through with zero GPU overhead).
@@ -104,7 +102,7 @@
 ## Usage
 
 1. Send `KacpersViceTuner_v*.elf` to your PS5 via **PS5 Payload Manager** (PLDMGR), `etaHEN`, or `elfldr` (port `9021`).
-2. A PS5 notification appears with your Web UI address: **`Kacpers ViceTuner v2.5.0` / `Ready at http://<PS5-IP>:6160`**.
+2. A PS5 notification appears with your Web UI address: **`Kacpers ViceTuner v2.6.0` / `Ready at http://<PS5-IP>:6160`**.
 3. Open `http://<PS5-IP>:6160` on your phone, PC, or PS5 browser (`http://127.0.0.1:6160`) to pick a 1-click preset (**Quick** tab) or adjust boot options (**Tuning** tab) before launching GTAVI *(or edit `/data/vicetuner/config.txt` directly)*.
 4. Launch **GTAVI** *(start the payload **before** launching the game so 120 Hz negotiation, Frame Generation, `TAA2U`/`PSSR` scaling, and boot quality tweaks apply before init)*.
 5. Use the **Quick**, **Tuning**, **Visuals**, and **System** tabs live in-game—most options apply instantly without restarting. Sending the payload again automatically replaces any running daemon instance.

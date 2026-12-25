@@ -20,10 +20,19 @@ low_reflections=0
 low_volumetric=0
 lod_scale=0
 low_bvh=0
+skip_intro=0
 base_highres=0
+close_fix=0
 weather_fix=0
 fg=0
 fg_mode=1
+fg_target_fps=0
+fg_min_fps=0
+fg_anti_ghost=0
+fg_hud_guard=0
+fg_scene_cut=0
+fg_pacing=0
+fg_debug=0
 fg_sharpness=0
 fg_depth_fx=0
 fg_dof_focus=50
@@ -55,7 +64,14 @@ no_lens_dist=0
 | **`motion_blur`** | `0` / `1` | `1` | `[LIVE]` `1` = stock; `0` = disables motion blur for sharper motion (recommended with `fg=1` or `res_pct=50`). |
 | **`fg`** | `0` / `1` | `0` | `1` = native PS5 GPU **Frame Generation** (64 MB RAM, auto HDR & SDR) for `30 -> 60`, `30 -> 90`, `40 -> 80`, or `40 -> 120 FPS`. **Must be enabled (`fg=1`) before launching GTAVI** so ViceTuner can reserve 64 MB from the Main Pool and register the 3rd and 4th swapchain buffers (`buf[2]` & `buf[3]`) at boot; once launched with `fg=1`, pausing/resuming FG and switching modes apply live in Web UI (**Quick** / **Tuning -> Frame Generation & Post-FX**). |
 | **`fg_mode`** | `0` / `1` / `2` / `3` | `1` | `[LIVE]` Frame Generation mode: `1` = **Smooth 2x** *(default, bidirectional `N-1 <-> N`, cleanest for `30 -> 60` & `40 -> 80 FPS`)*; `0` = **Low-Latency 2x** *(forward `N+0.5` + DualSense ATW, 0 ms holdback)*; `3` = **MOTION 2x** (five depth samples and adaptive blending), `2` = **Smooth 3x** *(`30 -> 90` & `40 -> 120 FPS` on 120 Hz, auto-falls back to 2x on 60 Hz or when adaptive base frame times exceed `36 ms`)*. |
-| **`fg_enhanced_hud`** | `0` / `1` | `0` | `[LIVE]` Protect translucent HUD pixels in MOTION 2x only. |
+| **`fg_enhanced_hud`** | `0` / `1` | `0` | `[LIVE]` Protect translucent HUD pixels in MOTION 2x only (legacy alias; `fg_hud_guard=1` enables Enhanced Edge in all modes). |
+| **`fg_target_fps`** | `0`, `40`–`120` | `0` | `[LIVE]` Adaptive FG output FPS cap (`0` = uncapped 2x/3x; e.g. `60` caps 45 real FPS + 2x cleanly at 60 FPS). |
+| **`fg_min_fps`** | `0`, `20`–`50` | `0` | `[LIVE]` Auto-bypass floor: pauses FG automatically when real FPS dips below this threshold. |
+| **`fg_anti_ghost`** | `0` / `1` / `2` / `3` | `0` | `[LIVE]` GPU anti-ghosting strength (`0` = Balanced, `1` = Strict, `2` = Ultra Clean, `3` = Fluid). |
+| **`fg_hud_guard`** | `0` / `1` / `2` / `3` | `0` | `[LIVE]` Universal HUD protection (`0` = Standard, `1` = Enhanced Edge in all modes, `2` = Aggressive Safe, `3` = Minimal / No-HUD). |
+| **`fg_scene_cut`** | `0` / `1` / `2` | `0` | `[LIVE]` Scene-cut & whip-pan MV guard (`0` = OFF / 1200 px, `1` = Balanced / 320 px, `2` = Strict / 180 px). |
+| **`fg_pacing`** | `0` / `1` / `2` | `0` | `[LIVE]` Pacing stability (`0` = Adaptive VRR, `1` = Strict Stable anti-judder, `2` = Snappy recovery). |
+| **`fg_debug`** | `0` / `1` / `2` | `0` | `[LIVE]` Real-time GPU overlay (`0` = OFF, `1` = Split-Screen Compare, `2` = Motion/Guard Tint). |
 | **`fg_sharpness`** | `0`–`100` | `0` | `[LIVE]` Requires active `fg=1`. Native PS5 Oberon (`gfx1013`) RIS-style **Motion-Aware RCAS Sharpening** (`0` = OFF, `35`–`50` recommended to counter bilinear softness at `res_pct=50`). Runs uniformly on both real and generated frames in Smooth 2x (zero flicker between frames; 0 ms cost when OFF). |
 | **`fg_depth_fx`** | `0` / `1` / `2` | `0` | `[LIVE]` Requires active `fg=1`. Depth-Based PS5 GPU Effects using GTA VI's live `R32_FLOAT` reversed-Z depth buffer: `0` = OFF, `1` = **Foreground-Only RCAS** *(requires `fg_sharpness > 0`; sharpens character/vehicles without distant sky/foliage shimmer — note: high `fg_sharpness` `50+` with `fg_depth_fx=1` can accentuate character silhouette edges during pans; use `20`–`35` or `fg_depth_fx=0` for the cleanest outline)*, `2` = **Depth DoF** *(cinematic photo-mode background bokeh)*. |
 | **`fg_dof_focus`** | `0`–`100` | `50` | `[LIVE]` Reversed-Z focal plane distance for `fg_depth_fx=2` (`20` = Very Near close-up, `50` = Balanced, `80` = Far). |
@@ -106,6 +122,8 @@ All options below default to **`0`** and require loading the payload **before** 
 
 | Option | Values | Default | What it does |
 | --- | --- | --- | --- |
+| **`skip_intro`** | `0` / `1` | `0` | Opt-in Rockstar logo startup movie skip (Full Mode / FSELF only; launch game after ViceTuner; does not affect gameplay cutscenes). |
+| **`close_fix`** | `0` / `1` | `0` | Opt-in CE-108255-1 close-game crash fix for older `01.000–01.002` builds (automatically skipped on `01.003+`, which fixed it natively). |
 | **`weather_fix`** | `0` / `1` | `0` | `[LIVE]` **Dynamic Weather (All 181 Cycles)**: unlocks all 181 random weather cycles without story lock (zero code cave, works on `01.000–01.003.001`, reversible live). |
 | **`preset`** | `0`–`15` | `0` | Startup Timecycle ReShade preset (`0` = Stock, `1`–`15` = ViceTuner visual profiles). |
 | **`drs`** | `0` / `30` / `40` / `60` | `0` | `[LIVE]` Dynamic Resolution Scaling (`TAA2U` & `PSSR`) — smoothly lowers internal render `%` within the boot VRAM ceiling (down to `45%`) to hold the target FPS (clamped to `<= fps`); requires `res_pct > 0`. Note: while DRS actively scales below boot `res_pct`, planar mirror reflections may temporarily appear offset or dark until resolution scales back up. |

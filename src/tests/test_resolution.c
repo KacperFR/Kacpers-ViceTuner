@@ -125,6 +125,8 @@ int main(void) {
         char json[1024];
         const char *tmp_cfg = "/tmp/vt_test_config.txt";
         vt_config_defaults(&cfg);
+        assert(cfg.skip_intro == 0);
+        assert(vt_config_set_kv(&cfg, "skip_intro", "2") == 0 && cfg.skip_intro == 1);
         assert(cfg.fps == 60u && cfg.fg == 0u && cfg.web_port == 6160u);
         assert(vt_config_set_kv(&cfg, "fps", "30") == 0 && cfg.fps == 30u);
         assert(vt_config_set_kv(&cfg, "fps", "999") == 0 && cfg.fps == 120u);
@@ -156,6 +158,7 @@ int main(void) {
         assert(vt_config_save(&cfg, tmp_cfg) == 0);
         vt_config_defaults(&cfg2);
         assert(vt_config_load(&cfg2, tmp_cfg) == 0);
+        assert(cfg2.skip_intro == 1);
         assert(cfg2.fg_mode == 3 && cfg2.fg_enhanced_hud == 1 && cfg2.fg_target_fps == 60u &&
                cfg2.fg_min_fps == 25u && cfg2.fg_anti_ghost == 2u && cfg2.fg_hud_guard == 1u &&
                cfg2.fg_scene_cut == 2u && cfg2.fg_pacing == 1u && cfg2.fg_debug == 1u);
@@ -163,6 +166,8 @@ int main(void) {
                cfg2.drs == cfg.drs && cfg2.fg == cfg.fg && cfg2.lfc == cfg.lfc);
         remove(tmp_cfg);
         int jlen = vt_config_to_json(&cfg, json, sizeof(json));
+        assert(strstr(json, "\"skip_intro\":1") != NULL);
+        assert(jlen < 768); /* vt_web status buffer */
         assert(jlen > 20 && jlen < (int)sizeof(json));
         assert(strstr(json, "\"fg_mode\":3,\"fg_enhanced_hud\":1,\"fg_target_fps\":60") != NULL);
         assert(strstr(json, "\"drs\":40") != NULL);
@@ -328,6 +333,40 @@ int main(void) {
             fclose(lf);
             assert(vt_config_load(&c2, p) == 0 && c2.fg == 0u && c2.lfc == 0u);
             unlink(p);
+        }
+        /* Issue #130: skipped[] prunes exited PIDs and evicts oldest instead of log flooding */
+        {
+            uint32_t skipped[MAX_SKIPPED];
+            unsigned skipped_n = 0;
+            struct eboot_proc procs[2];
+            uint32_t pid;
+            for (pid = 100u; pid < 180u; pid++)
+                add_skipped_pid(skipped, &skipped_n, pid);
+            assert(skipped_n == MAX_SKIPPED);
+            assert(!is_skipped_pid(skipped, skipped_n, 100u)); /* oldest evicted */
+            assert(is_skipped_pid(skipped, skipped_n, 179u));  /* newest tracked */
+            procs[0].pid = 150u;
+            procs[1].pid = 179u;
+            prune_skipped_pids(skipped, &skipped_n, procs, 2u);
+            assert(skipped_n == 2u);
+            assert(is_skipped_pid(skipped, skipped_n, 150u));
+            assert(is_skipped_pid(skipped, skipped_n, 179u));
+            assert(!is_skipped_pid(skipped, skipped_n, 178u));
+        }
+        /* Issue #131: fg=1 + refresh_hz=60 clamps FPS only in Full mode, never in XOM Data-Only */
+        {
+            struct vt_config c;
+            vt_config_defaults(&c);
+            c.fps = 60u;
+            c.fg = 1u;
+            c.refresh_hz = REFRESH_HZ_60;
+            g_xom_mode = 0;
+            sync_from_vt_config(&c);
+            assert(g_cfg.fps == 30u);
+            g_xom_mode = 1;
+            sync_from_vt_config(&c);
+            assert(g_cfg.fps == 60u);
+            g_xom_mode = 0;
         }
     }
     puts("all resolution, 120Hz & ViceTuner checks passed");
