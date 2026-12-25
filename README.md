@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="assets/banner.jpg?v=2.2.0" alt="ViceTuner — GTA VI FPS Unlocker, Frame Generation, PS5 ReShade & Live Tuner" width="100%" />
+  <img src="assets/kacper-banner.png" alt="Kacper's ViceTuner — Pro FrameGen, 120Hz & VRR, PS5 ReShade & Live Tuner" width="100%" />
 </p>
 
 <p align="center">
