@@ -63,6 +63,7 @@ struct vt_config {
     uint32_t fgng_hdr;        /* 0 = Auto, 1 = Force 10-bit HDR, 2 = Force 8-bit SDR */
     uint32_t fgng_queue;      /* 1..4: display flip queue depth (default 2, live) */
     uint32_t fgng_vrr_pace;   /* 0 = Off, 1 = Auto VRR even-flip pacing, 2 = Force VRR (live) */
+    uint32_t fgng_anti_ghost; /* 0 = Stock, 1 = Clean (default: fill_fix+same_place+snap_once), 2 = Strong (live) */
 
     /* ViceTuner Web UI & live tuner settings */
     uint32_t web_port;        /* 1024..65535 (default 6160) */

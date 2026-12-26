@@ -441,12 +441,12 @@ const PRO_PRESETS=[
   {n:'HighRes 80% Native',d:'3072&times;1728 PSSR &middot; Pro HighRes &middot; 40 FPS',t:'Quality',c:{fps:40,fg:0,fgng:0,fg_target_fps:0,fg_min_fps:0,fg_debug:0,refresh_hz:0,res_pct:80,output_res:0,motion_blur:0,low_shadows:0,low_reflections:0,low_volumetric:0,low_bvh:0,lod_scale:0,pro_highres:1,base_highres:0,pro_rt_half:0,pro_taa2u:0}}
 ];
 const FGNG_PRESETS=[
-  {n:'MOTION 40 &rarr; 120',d:'Custom motion-vector + depth FG &middot; 2 added frames &middot; Exact UI Masks &middot; Best on 120 Hz',t:'Recommended',c:{fgng:1,fg:0,fgng_generator:0,fgng_mode:1,fgng_ui_masks:1,fgng_hud:0,fgng_scenes:0,fgng_anti_lag:1,fgng_vrr_pace:1,fgng_sharpen:40,fgng_color:0,fgng_queue:2,output_res:0,motion_blur:0,fps:60}},
-  {n:'FSR 3.1 40 &rarr; 120',d:'AMD FidelityFX FSR 3.1 Optical Flow + Frame Interpolation &middot; Exact UI Masks &middot; 120 Hz',t:'FSR 3.1',c:{fgng:1,fg:0,fgng_generator:1,fgng_mode:1,fgng_ui_masks:1,fgng_hud:0,fgng_scenes:0,fgng_anti_lag:1,fgng_vrr_pace:1,fgng_sharpen:40,fgng_color:0,fgng_queue:2,output_res:0,motion_blur:0,fps:60}},
-  {n:'MOTION 30 &rarr; 60',d:'Motion-vector + depth 2x FG &middot; Clean HUD &middot; Ideal for Base PS5 &amp; 60 Hz TVs',t:'60 Hz / Base',c:{fgng:1,fg:0,fgng_generator:0,fgng_mode:0,fgng_ui_masks:1,fgng_hud:0,fgng_scenes:0,fgng_anti_lag:0,fgng_vrr_pace:1,fgng_sharpen:40,fgng_color:0,fgng_queue:2,output_res:0,motion_blur:0,fps:30}},
-  {n:'FSR 3.1 30 &rarr; 60',d:'AMD FidelityFX FSR 3.1 2x FG &middot; Smooth interpolation for Base PS5 &amp; 60 Hz TVs',t:'FSR 3.1 60Hz',c:{fgng:1,fg:0,fgng_generator:1,fgng_mode:0,fgng_ui_masks:1,fgng_hud:0,fgng_scenes:0,fgng_anti_lag:0,fgng_vrr_pace:1,fgng_sharpen:40,fgng_color:0,fgng_queue:2,output_res:0,motion_blur:0,fps:30}},
-  {n:'MOTION 60 &rarr; 120',d:'60 real FPS &rarr; 120 FPS (1 added frame) &middot; Lowest latency &middot; PS5 Pro 120 Hz',t:'Pro 120Hz',c:{fgng:1,fg:0,fgng_generator:0,fgng_mode:2,fgng_ui_masks:1,fgng_hud:0,fgng_scenes:0,fgng_anti_lag:1,fgng_vrr_pace:1,fgng_sharpen:40,fgng_color:0,fgng_queue:2,output_res:0,motion_blur:0,fps:60}},
-  {n:'FGNG Unlocked Native',d:'No added frames &middot; Uncapped FPS with FGNG on-screen FPS/Stats/Graph overlay',t:'Native + OVL',c:{fgng:1,fg:0,fgng_generator:0,fgng_mode:3,fgng_ui_masks:1,fgng_fps_counter:2,output_res:0,motion_blur:0,fps:60}}
+  {n:'MOTION 40 &rarr; 120',d:'Custom motion-vector + depth FG &middot; 2 added frames &middot; Clean Anti-Ghost &middot; 120 Hz',t:'Recommended',c:{fgng:1,fg:0,fgng_generator:0,fgng_mode:1,fgng_anti_ghost:1,fgng_ui_masks:1,fgng_hud:0,fgng_scenes:0,fgng_anti_lag:1,fgng_vrr_pace:1,fgng_sharpen:40,fgng_color:0,fgng_queue:2,output_res:0,motion_blur:0,fps:60}},
+  {n:'FSR 3.1 40 &rarr; 120',d:'AMD FidelityFX FSR 3.1 Optical Flow + Frame Interpolation &middot; Clean Anti-Ghost &middot; 120 Hz',t:'FSR 3.1',c:{fgng:1,fg:0,fgng_generator:1,fgng_mode:1,fgng_anti_ghost:1,fgng_ui_masks:1,fgng_hud:0,fgng_scenes:0,fgng_anti_lag:1,fgng_vrr_pace:1,fgng_sharpen:40,fgng_color:0,fgng_queue:2,output_res:0,motion_blur:0,fps:60}},
+  {n:'MOTION 30 &rarr; 60',d:'Motion-vector + depth 2x FG &middot; Clean Anti-Ghost &middot; Ideal for Base PS5 &amp; 60 Hz TVs',t:'60 Hz / Base',c:{fgng:1,fg:0,fgng_generator:0,fgng_mode:0,fgng_anti_ghost:1,fgng_ui_masks:1,fgng_hud:0,fgng_scenes:0,fgng_anti_lag:0,fgng_vrr_pace:1,fgng_sharpen:40,fgng_color:0,fgng_queue:2,output_res:0,motion_blur:0,fps:30}},
+  {n:'FSR 3.1 30 &rarr; 60',d:'AMD FidelityFX FSR 3.1 2x FG &middot; Smooth interpolation for Base PS5 &amp; 60 Hz TVs',t:'FSR 3.1 60Hz',c:{fgng:1,fg:0,fgng_generator:1,fgng_mode:0,fgng_anti_ghost:1,fgng_ui_masks:1,fgng_hud:0,fgng_scenes:0,fgng_anti_lag:0,fgng_vrr_pace:1,fgng_sharpen:40,fgng_color:0,fgng_queue:2,output_res:0,motion_blur:0,fps:30}},
+  {n:'MOTION 60 &rarr; 120',d:'60 real FPS &rarr; 120 FPS (1 added frame) &middot; Lowest latency &middot; PS5 Pro 120 Hz',t:'Pro 120Hz',c:{fgng:1,fg:0,fgng_generator:0,fgng_mode:2,fgng_anti_ghost:1,fgng_ui_masks:1,fgng_hud:0,fgng_scenes:0,fgng_anti_lag:1,fgng_vrr_pace:1,fgng_sharpen:40,fgng_color:0,fgng_queue:2,output_res:0,motion_blur:0,fps:60}},
+  {n:'FGNG Unlocked Native',d:'No added frames &middot; Uncapped FPS with FGNG on-screen FPS/Stats/Graph overlay',t:'Native + OVL',c:{fgng:1,fg:0,fgng_generator:0,fgng_mode:3,fgng_anti_ghost:1,fgng_ui_masks:1,fgng_fps_counter:2,output_res:0,motion_blur:0,fps:60}}
 ];
 const FGNG_CORE_CFG=[
   {k:'fgng',l:'Enable FGNG Frame Gen',s:'Enables FGNG (auto-disables ViceTuner FG &mdash; only 1 Frame Gen at once). Enable before launch; pause/resume live',t:'sw',live:1,dis:()=>state.xom_mode?XOM_MSG:''},
@@ -456,6 +456,7 @@ const FGNG_CORE_CFG=[
   {k:'fgng_hdr',l:'HDR Output Path',s:'Auto detects 8-bit SDR vs 10-bit HDR swapchain buffers automatically',t:'seg',vals:[0,1,2],names:['Auto','Force 10-bit','Force 8-bit'],live:1,dis:()=>state.xom_mode?XOM_MSG:(!+state.config.fgng?'Enable FGNG Frame Gen first':'')}
 ];
 const FGNG_TUNE_CFG=[
+  {k:'fgng_anti_ghost',l:'FGNG Anti-Ghosting',s:'Clean (default) enables dilation-ring fill fix + same-place disocclusion crossfade to cut character halos; Strong adds thin-object &amp; contact-shadow cleanup (switches LIVE!)',t:'seg',vals:[0,1,2],names:['Stock','Clean','Strong'],live:1,dis:()=>state.xom_mode?XOM_MSG:(!+state.config.fgng?'Enable FGNG Frame Gen first':'')},
   {k:'fgng_ui_masks',l:'Exact UI Layer Masks',s:'Reads GTA VI&rsquo;s native 4K UI layer so HUD, minimap &amp; prompts stay razor-sharp (Magenta = debug mask)',t:'seg',vals:[0,1,2],names:['OFF','ON (Exact)','Debug Magenta'],live:1,dis:()=>state.xom_mode?XOM_MSG:(!+state.config.fgng?'Enable FGNG Frame Gen first':'')},
   {k:'fgng_hud',l:'Fallback HUD Rules',s:'Used while UI masks settle or are OFF: Auto (by UI mark), Always (hold minimap/compass), None',t:'seg',vals:[0,1,2],names:['Auto','Always','None'],live:1,dis:()=>state.xom_mode?XOM_MSG:(!+state.config.fgng?'Enable FGNG Frame Gen first':'')},
   {k:'fgng_scenes',l:'Scene Cuts &amp; Menus',s:'REAL = crisp real frame on cuts/menus (recommended); BLEND = crossfade; MIXED = menus real, cuts blend',t:'seg',vals:[0,1,2],names:['REAL','BLEND','MIXED'],live:1,dis:()=>state.xom_mode?XOM_MSG:(!+state.config.fgng?'Enable FGNG Frame Gen first':'')},
@@ -773,7 +774,7 @@ document.getElementById('btnSaveFgng').onclick=()=>saveCfg('Saved FGNG settings 
 document.getElementById('btnOffFgng').onclick=()=>turnOffFgng();
 document.getElementById('btnResetCfg').onclick=async()=>{
   if(fgngLocked()){toast('Turn OFF FGNG first');return;}
-  Object.assign(state.config,{fps:60,fg:0,fgng:0,fgng_generator:0,fgng_mode:0,fgng_sharpen:0,fgng_color:0,fgng_scenes:0,fgng_hud:0,fgng_ui_masks:1,fgng_anti_lag:0,fgng_fps_counter:1,fgng_hdr:0,fgng_queue:2,fgng_vrr_pace:1,fg_mode:1,fg_target_fps:0,fg_min_fps:0,fg_anti_ghost:0,fg_hud_guard:0,fg_scene_cut:0,fg_pacing:0,fg_debug:0,fg_enhanced_hud:0,fg_sharpness:0,fg_depth_fx:0,fg_dof_focus:50,reflex:0,atw:1,lfc:0,shortcuts:1,skip_intro:0,drs:0,refresh_hz:0,res_pct:50,output_res:0,close_fix:0,weather_fix:0,auto_fps:0,low_shadows:0,low_reflections:0,low_volumetric:0,low_bvh:0,lod_scale:0,motion_blur:1,pro_highres:0,base_highres:0,pro_rt_half:0,pro_taa2u:0});
+  Object.assign(state.config,{fps:60,fg:0,fgng:0,fgng_generator:0,fgng_mode:0,fgng_anti_ghost:1,fgng_sharpen:0,fgng_color:0,fgng_scenes:0,fgng_hud:0,fgng_ui_masks:1,fgng_anti_lag:0,fgng_fps_counter:1,fgng_hdr:0,fgng_queue:2,fgng_vrr_pace:1,fg_mode:1,fg_target_fps:0,fg_min_fps:0,fg_anti_ghost:0,fg_hud_guard:0,fg_scene_cut:0,fg_pacing:0,fg_debug:0,fg_enhanced_hud:0,fg_sharpness:0,fg_depth_fx:0,fg_dof_focus:50,reflex:0,atw:1,lfc:0,shortcuts:1,skip_intro:0,drs:0,refresh_hz:0,res_pct:50,output_res:0,close_fix:0,weather_fix:0,auto_fps:0,low_shadows:0,low_reflections:0,low_volumetric:0,low_bvh:0,lod_scale:0,motion_blur:1,pro_highres:0,base_highres:0,pro_rt_half:0,pro_taa2u:0});
   renderAllCfg();await saveCfg('Config reset to defaults');
 };
 document.getElementById('btnResetSliders').onclick=async()=>{if(fgngLocked()){toast('Visuals locked while FGNG is ON');return;}await fetch('/api/preset',{method:'POST',body:'preset=0'});await loadStatus(true);toast('Sliders reset');};
@@ -838,8 +839,10 @@ async function loadStatus(full=true){
       bdg.push('<span class="fbadge hi">Target: '+(c.fps||60)+' FPS</span>');
       bdg.push('<span class="fbadge">FG / FGNG / ReShade: Needs FSELF</span>');
     }else if(c.fgng){
+      const ngAg=['Stock','Clean','Strong'];
       bdg.push('<span class="fbadge pink">FGNG \u00b7 '+(c.fgng_generator?'FSR 3.1':'MOTION')+'</span>');
       bdg.push('<span class="fbadge hi">'+(ngModes[c.fgng_mode]||ngModes[0])+'</span>');
+      bdg.push('<span class="fbadge">AG: '+(ngAg[c.fgng_anti_ghost!=null?c.fgng_anti_ghost:1]||ngAg[1])+'</span>');
       bdg.push('<span class="fbadge">'+(ng.ui_masks?'Exact UI Masks ON':(c.fgng_ui_masks?'UI Masks Ready':'HUD Rules'))+'</span>');
       if(ng.hdr)bdg.push('<span class="fbadge hi">10-bit HDR</span>');
       if(c.fgng_anti_lag)bdg.push('<span class="fbadge">Anti-Lag</span>');

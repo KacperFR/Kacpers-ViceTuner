@@ -130,6 +130,24 @@ void fgng_fill_ng_cfg(struct ng_cfg *out, const struct vt_config *cfg) {
     out->hdr         = (cfg->fgng_hdr <= 2u) ? (int32_t)cfg->fgng_hdr : 0;
     out->queue       = (cfg->fgng_queue >= 1u && cfg->fgng_queue <= 4u) ? (int32_t)cfg->fgng_queue : 2;
     out->vrr_pace    = (cfg->fgng_vrr_pace <= 2u) ? (int32_t)cfg->fgng_vrr_pace : 1;
+    /* Live FGNG anti-ghosting tuning (uses built-in core.img TUNE switches):
+     *   0 = Stock FGNG defaults (pan_fix=10, same_place=0, hold_fix=9, snap_once=0)
+     *   1 = Clean (default): dilation-ring fill_fix (pan_fix|=64) + same_place=1
+     *       disocclusion crossfade + shading-box fix (hold_fix|=2) + snap_once=1
+     *   2 = Strong: adds thin-object pass (pan_fix|=1) + contact-shadow fix
+     *       (hold_fix|=16) + scope_cut=25 */
+    if (cfg->fgng_anti_ghost == 1u) {
+        out->pan_fix    = 74;  /* 2 | 8 | 64 */
+        out->same_place = 1;
+        out->hold_fix   = 11;  /* 1 | 2 | 8 (bit 4 stays OFF so character outline never doubles on foot) */
+        out->snap_once  = 1;
+    } else if (cfg->fgng_anti_ghost == 2u) {
+        out->pan_fix    = 75;  /* 1 | 2 | 8 | 64 */
+        out->same_place = 1;
+        out->hold_fix   = 27;  /* 1 | 2 | 8 | 16 */
+        out->snap_once  = 1;
+        out->scope_cut  = 25;
+    }
     /* ViceTuner manages the Web UI, game patches, and reports; keep FGNG focused purely on frame gen. */
     out->web         = 0;
     out->web_qr      = 0;
@@ -1556,8 +1574,9 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
                            &next, sizeof(next)) == 0) {
                 g_fgng.cfg_sent = next;
                 g_fgng.cfg_dirty = 0;
-                logmsg("INFO", "fgng: pushed live config (en=%d gen=%s mode=%d ui_masks=%d hud=%d scenes=%d al=%d sharp=%d col=%d fps_ovl=%d)",
+                logmsg("INFO", "fgng: pushed live config (en=%d gen=%s mode=%d ag=%u pf=%d sp=%d hf=%d ui_masks=%d hud=%d scenes=%d al=%d sharp=%d col=%d fps_ovl=%d)",
                        next.enabled, next.generator ? "FSR3" : "MOTION", next.mode,
+                       cfg->fgng_anti_ghost, next.pan_fix, next.same_place, next.hold_fix,
                        next.ui_masks, next.hud, next.scenes, next.anti_lag,
                        next.sharpen, next.color, next.fps_counter);
             }

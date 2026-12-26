@@ -59,6 +59,7 @@ void vt_config_defaults(struct vt_config *cfg) {
     cfg->fgng_hdr        = 0u; /* Auto detect 8-bit/10-bit */
     cfg->fgng_queue      = 2u;
     cfg->fgng_vrr_pace   = 1u; /* Auto VRR even-flip pacing */
+    cfg->fgng_anti_ghost = 1u; /* Clean anti-ghosting ON by default */
     cfg->web_port        = VT_DEFAULT_PORT;
     cfg->preset          = 0u;
     cfg->auto_fps        = 0u;
@@ -157,6 +158,7 @@ void vt_config_clamp(struct vt_config *cfg) {
     if (cfg->fgng_queue < 1u) cfg->fgng_queue = 1u;
     if (cfg->fgng_queue > 4u) cfg->fgng_queue = 4u;
     if (cfg->fgng_vrr_pace > 2u) cfg->fgng_vrr_pace = 1u;
+    if (cfg->fgng_anti_ghost > 2u) cfg->fgng_anti_ghost = 1u;
     /* Strict 1-frame-gen-at-once mutual exclusion: if both are somehow set, FGNG wins */
     if (cfg->fg && cfg->fgng)
         cfg->fg = 0u;
@@ -287,6 +289,7 @@ int vt_config_set_kv(struct vt_config *cfg, const char *key, const char *val) {
     else if (strcmp(key, "fgng_hdr") == 0)         cfg->fgng_hdr = v;
     else if (strcmp(key, "fgng_queue") == 0)       cfg->fgng_queue = v;
     else if (strcmp(key, "fgng_vrr_pace") == 0)    cfg->fgng_vrr_pace = v;
+    else if (strcmp(key, "fgng_anti_ghost") == 0)  cfg->fgng_anti_ghost = v;
     else if (strcmp(key, "fg_mode") == 0)         cfg->fg_mode = v;
     else if (strcmp(key, "fg_target_fps") == 0)   cfg->fg_target_fps = v;
     else if (strcmp(key, "fg_min_fps") == 0)      cfg->fg_min_fps = v;
@@ -414,6 +417,7 @@ int vt_config_save(const struct vt_config *cfg, const char *path) {
         "fgng_hdr=%u\n"
         "fgng_queue=%u\n"
         "fgng_vrr_pace=%u\n"
+        "fgng_anti_ghost=%u\n"
         "web_port=%u\n"
         "preset=%u\n"
         "auto_fps=%u\n"
@@ -435,7 +439,7 @@ int vt_config_save(const struct vt_config *cfg, const char *path) {
         cfg->fg_sharpness, cfg->fg_depth_fx, cfg->fg_dof_focus, cfg->reflex, cfg->atw, cfg->lfc, cfg->shortcuts,
         cfg->fgng, cfg->fgng_generator, cfg->fgng_mode, cfg->fgng_sharpen, cfg->fgng_color,
         cfg->fgng_scenes, cfg->fgng_hud, cfg->fgng_ui_masks, cfg->fgng_anti_lag,
-        cfg->fgng_fps_counter, cfg->fgng_hdr, cfg->fgng_queue, cfg->fgng_vrr_pace,
+        cfg->fgng_fps_counter, cfg->fgng_hdr, cfg->fgng_queue, cfg->fgng_vrr_pace, cfg->fgng_anti_ghost,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs,
         cfg->lod_lock, cfg->sky_fix, cfg->quality_lock,
         cfg->no_vignette, cfg->no_grain, cfg->no_ca, cfg->no_lens_dist);
@@ -480,7 +484,7 @@ int vt_config_to_json(const struct vt_config *cfg, char *buf, size_t cap) {
         "\"fg_sharpness\":%u,\"fg_depth_fx\":%u,\"fg_dof_focus\":%u,\"reflex\":%u,\"atw\":%u,\"lfc\":%u,\"shortcuts\":%u,"
         "\"fgng\":%u,\"fgng_generator\":%u,\"fgng_mode\":%u,\"fgng_sharpen\":%u,\"fgng_color\":%u,"
         "\"fgng_scenes\":%u,\"fgng_hud\":%u,\"fgng_ui_masks\":%u,\"fgng_anti_lag\":%u,"
-        "\"fgng_fps_counter\":%u,\"fgng_hdr\":%u,\"fgng_queue\":%u,\"fgng_vrr_pace\":%u,"
+        "\"fgng_fps_counter\":%u,\"fgng_hdr\":%u,\"fgng_queue\":%u,\"fgng_vrr_pace\":%u,\"fgng_anti_ghost\":%u,"
         "\"web_port\":%u,\"preset\":%u,\"auto_fps\":%u,\"drs\":%u,"
         "\"lod_lock\":%u,\"sky_fix\":%u,\"quality_lock\":%u,"
         "\"no_vignette\":%u,\"no_grain\":%u,\"no_ca\":%u,\"no_lens_dist\":%u}",
@@ -493,7 +497,7 @@ int vt_config_to_json(const struct vt_config *cfg, char *buf, size_t cap) {
         cfg->fg_sharpness, cfg->fg_depth_fx, cfg->fg_dof_focus, cfg->reflex, cfg->atw, cfg->lfc, cfg->shortcuts,
         cfg->fgng, cfg->fgng_generator, cfg->fgng_mode, cfg->fgng_sharpen, cfg->fgng_color,
         cfg->fgng_scenes, cfg->fgng_hud, cfg->fgng_ui_masks, cfg->fgng_anti_lag,
-        cfg->fgng_fps_counter, cfg->fgng_hdr, cfg->fgng_queue, cfg->fgng_vrr_pace,
+        cfg->fgng_fps_counter, cfg->fgng_hdr, cfg->fgng_queue, cfg->fgng_vrr_pace, cfg->fgng_anti_ghost,
         cfg->web_port, cfg->preset, cfg->auto_fps, cfg->drs,
         cfg->lod_lock, cfg->sky_fix, cfg->quality_lock,
         cfg->no_vignette, cfg->no_grain, cfg->no_ca, cfg->no_lens_dist);

@@ -1662,11 +1662,13 @@ static void test_fgng_integration_and_exclusion(void) {
     assert(vt_config_set_kv(&cfg, "fgng_hdr", "1") == 0);
     assert(vt_config_set_kv(&cfg, "fgng_queue", "3") == 0);
     assert(vt_config_set_kv(&cfg, "fgng_vrr_pace", "2") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_anti_ghost", "2") == 0);
     assert(vt_config_to_json(&cfg, json, sizeof(json)) > 0);
     assert(strstr(json, "\"fgng\":1") != NULL);
     assert(strstr(json, "\"fg\":0") != NULL);
     assert(strstr(json, "\"fgng_generator\":1") != NULL);
     assert(strstr(json, "\"fgng_mode\":1") != NULL);
+    assert(strstr(json, "\"fgng_anti_ghost\":2") != NULL);
 
     /* Compat notices: output_res!=0, highres heap, lfc */
     cfg.output_res = 1080u;
@@ -1694,6 +1696,13 @@ static void test_fgng_integration_and_exclusion(void) {
         assert(ng.hdr == 1);
         assert(ng.queue == 3);
         assert(ng.vrr_pace == 2);
+        assert(ng.pan_fix == 75 && ng.same_place == 1 && ng.hold_fix == 27 && ng.snap_once == 1 && ng.scope_cut == 25);
+        cfg.fgng_anti_ghost = 1u;
+        fgng_fill_ng_cfg(&ng, &cfg);
+        assert(ng.pan_fix == 74 && ng.same_place == 1 && ng.hold_fix == 11 && ng.snap_once == 1);
+        cfg.fgng_anti_ghost = 0u;
+        fgng_fill_ng_cfg(&ng, &cfg);
+        assert(ng.pan_fix == 10 && ng.same_place == 0 && ng.hold_fix == 9 && ng.snap_once == 0);
         assert(ng.web == 0 && ng.web_qr == 0 && ng.game_menu == 0 && ng.report == 0);
     }
 

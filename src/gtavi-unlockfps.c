@@ -1425,6 +1425,7 @@ static void sync_from_vt_config(const struct vt_config *c) {
     if (g_cfg.fg && g_cfg.fgng)
         g_cfg.fg = 0u; /* strictly only 1 frame gen at once */
     if (!g_xom_mode && g_cfg.fgng == 1u) {
+        g_cfg.motion_blur = 0u; /* motion blur smears FGNG interpolated silhouettes */
         if ((g_cfg.fgng_mode == 0u ||
              ((g_cfg.fgng_mode == 1u || g_cfg.fgng_mode == 2u) && g_cfg.refresh_hz == REFRESH_HZ_60)) &&
             g_cfg.fps > 30u) {
