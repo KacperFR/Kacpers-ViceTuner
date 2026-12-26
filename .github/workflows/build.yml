@@ -45,8 +45,8 @@ jobs:
 
       - name: Run host unit & fault-injection tests
         run: |
-          clang-18 -DHOST_TEST -Wall -Wextra -Werror -Os -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc -Isrc/core -Isrc/fg -Isrc/vt \
-            src/tests/test_resolution.c src/core/build_profile.c src/core/ps5_sys.c src/vt/vt_config.c \
+          clang-18 -DHOST_TEST -Wall -Wextra -Werror -Os -fsanitize=address,undefined -fno-omit-frame-pointer -Isrc -Isrc/core -Isrc/fg -Isrc/fgng -Isrc/fgng/abi/common -Isrc/fgng/abi/loader -Isrc/vt \
+            src/tests/test_resolution.c src/core/build_profile.c src/core/ps5_sys.c src/fgng/fgng_host.c src/fgng/abi/loader/uiscan.c src/vt/vt_config.c \
             src/vt/vt_timecycle.c src/vt/vt_camera.c src/vt/vt_antidowngrade.c \
             -lm -o /tmp/test_resolution
           /tmp/test_resolution

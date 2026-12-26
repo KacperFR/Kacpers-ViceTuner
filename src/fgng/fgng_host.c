@@ -41,18 +41,6 @@ extern uint64_t sceKernelGetTscFrequency(void);
 #define FGNG_DISPLAY_BYTES   33423360u /* 3840 x 2176 x 4 */
 #define FGNG_STOCK_STEP_BITS 0x3d088889u /* 1.0f / 30.0f */
 
-/* Minimal GTA VI UI-layer descriptor profile (identical hardware AGC RGBA8 4K
- * descriptor across GTA VI 01.000-01.002 and 01.003.001). */
-static const struct ng_game g_fgng_ui_game = {
-    .name     = "Grand Theft Auto VI",
-    .title_id = "PPSA01547",
-    .version  = "01.002/01.003",
-    .ui_mask  = { 0u, 0xffffff00u, ~0u, ~0u, ~0u, ~0u, ~0u, 0u },
-    .ui_value = { 0u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu, 0u, 0x00700000u, 0x006b0000u, 0u },
-    .ui_meta  = 0x1fe0000u,
-    .ui_bytes = 0x1fe0000u,
-};
-
 /* Internal state for the active game session */
 static struct {
     enum fgng_host_state state;
@@ -235,6 +223,18 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
 }
 
 #else /* PS5 implementation */
+
+/* Minimal GTA VI UI-layer descriptor profile (identical hardware AGC RGBA8 4K
+ * descriptor across GTA VI 01.000-01.002 and 01.003.001). */
+static const struct ng_game g_fgng_ui_game = {
+    .name     = "Grand Theft Auto VI",
+    .title_id = "PPSA01547",
+    .version  = "01.002/01.003",
+    .ui_mask  = { 0u, 0xffffff00u, ~0u, ~0u, ~0u, ~0u, ~0u, 0u },
+    .ui_value = { 0u, 0xc3800000u, 0x021bc3bfu, 0x91b00facu, 0u, 0x00700000u, 0x006b0000u, 0u },
+    .ui_meta  = 0x1fe0000u,
+    .ui_bytes = 0x1fe0000u,
+};
 
 static unsigned long fgng_now_ms(void) {
     struct timespec t;
