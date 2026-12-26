@@ -299,7 +299,14 @@ static void handle_client(int cfd, struct vt_state *st) {
         return;
     }
 
+    static const char k_fgng_locked[] = "{\"ok\":false,\"error\":\"Locked while FGNG is ON\"}";
+
     if (strcmp(method, "POST") == 0 && strcmp(path, "/api/camera") == 0) {
+        if (st->cfg.fgng) {
+            send_response(cfd, "409 Conflict", "application/json",
+                          k_fgng_locked, sizeof(k_fgng_locked) - 1u);
+            return;
+        }
         parse_form_kv(body, camera_kv_cb, &st->cam);
         vt_camera_clamp(&st->cam);
         vt_camera_build_shm(&st->cam_shm, &st->cam);
@@ -309,6 +316,11 @@ static void handle_client(int cfd, struct vt_state *st) {
     }
 
     if (strcmp(method, "POST") == 0 && strcmp(path, "/api/antidowngrade") == 0) {
+        if (st->cfg.fgng) {
+            send_response(cfd, "409 Conflict", "application/json",
+                          k_fgng_locked, sizeof(k_fgng_locked) - 1u);
+            return;
+        }
         char *p;
         if ((p = strstr(body, "lod_lock=")) != NULL)
             st->lod_lock = (strtoul(p + 9, NULL, 10) != 0) ? 1u : 0u;
@@ -322,6 +334,11 @@ static void handle_client(int cfd, struct vt_state *st) {
     }
 
     if (strcmp(method, "POST") == 0 && strcmp(path, "/api/preset") == 0) {
+        if (st->cfg.fgng) {
+            send_response(cfd, "409 Conflict", "application/json",
+                          k_fgng_locked, sizeof(k_fgng_locked) - 1u);
+            return;
+        }
         char *p = strstr(body, "preset=");
         if (p) {
             uint32_t pid = (uint32_t)strtoul(p + 7, NULL, 10);
@@ -342,6 +359,11 @@ static void handle_client(int cfd, struct vt_state *st) {
     }
 
     if (strcmp(method, "POST") == 0 && strcmp(path, "/api/sliders") == 0) {
+        if (st->cfg.fgng) {
+            send_response(cfd, "409 Conflict", "application/json",
+                          k_fgng_locked, sizeof(k_fgng_locked) - 1u);
+            return;
+        }
         parse_form_kv(body, slider_kv_cb, &st->sliders);
         vt_sliders_clamp(&st->sliders);
         st->cfg.sliders_custom = 1u;

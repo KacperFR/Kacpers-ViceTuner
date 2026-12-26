@@ -10,7 +10,17 @@
   <a href="https://github.com/KacperFR/Kacpers-ViceTuner/actions/workflows/build.yml"><img src="https://img.shields.io/github/actions/workflow/status/KacperFR/Kacpers-ViceTuner/build.yml?branch=main&style=flat-square&label=build%20%26%20tests" alt="Build and Tests" /></a>
 </p>
 
-# Kacpers ViceTuner — Custom Edition *(Pro FrameGen & PS5 14.00–14.42 / ElNino)*
+# Kacpers ViceTuner — Custom Edition *(FGNG Frame Gen + Pro FG & PS5 14.00–14.42 / ElNino)*
+
+> [!TIP]
+> ## HUGE ANNOUNCEMENT — FGNG FRAME GEN IS NOW LIVE ON KACPER'S VICETUNER (`v2.7.3`)!
+>
+> **FGNG is the best Frame Gen out there — and we got it running natively right inside Kacper's ViceTuner!**
+>
+> - **True Next-Gen Frame Generation for GTA VI:** Switch live in-game between **MOTION** (native motion-vector + depth interpolation) and **AMD FidelityFX FSR 3.1**, backed by **Exact 4K UI Layer Masks** (razor-sharp HUD & minimap), **Anti-Lag Pacer**, **VRR Even-Flip Pacing**, **Auto 10-bit HDR**, and an **In-Game FPS / Stats / Frame-Time Graph Overlay**.
+> - **Verified Rock-Solid on GTA VI `01.003.001` & `01.000`–`01.002` (Base PS5 & PS5 Pro, FW `14.xx`):** Battle-tested on Base PS5 (`CFI-1216A`, FW `14.23`) with zero kernel panics, smooth `30→60` / `40→120` / `60→120` pacing, and **FGNG Frame Gen** right as the **#1 first tab** in the Web UI.
+> - **1 Frame Gen At Once + Automatic Visuals/Tuning Lock:** Enabling **FGNG** automatically disables ViceTuner's built-in Frame Gen **and locks Visuals, Quick & Tuning** so nothing can conflict — **do NOT change options in Visuals or other tabs while FGNG is ON** (changing them breaks FGNG; turn FGNG OFF first if you want to customize Visuals).
+> - **Zero Lossless Scaling or PC Needed:** Everything is bundled inside a single `.elf` payload *(requires decrypted FSELF/FPKG Full Mode, 4K output, and ShadowMountPlus / kraken-mount)*.
 
 > [!IMPORTANT]
 > ## PS5 14.00–14.42 Compatibility Guide (Retail PSN / Disc vs. Decrypted FSELF / FPKG)
@@ -51,8 +61,9 @@
 | **Live Split-Screen & Guard Debug (`fg_debug`)** | None | **Real-time GPU Split-Screen** (Native vs FG) and **Motion/Guard Tint** visualizer |
 | **Web UI & Presets (`:6160`)** | Standard UI | **Redesigned Pro UI**, XOM Quick Tuning panel, live FG Engine Status bar, and **Adaptive 60 Cap / 40→80 Clean FG / Zero-Lag Action** presets |
 
-### What's New in `v2.7.3` *(FGNG Frame Gen Tab + GTA VI `01.003.001` & FW 14.xx Support)*
-- **New `FGNG Frame Gen` Tab (`fgng=1`):** Integrates [**Swordpdf/ps5-fgng v1.0.0**](https://github.com/Swordpdf/ps5-fgng) (by `bsk193` & `Swordpdf`, GPL-3.0) natively inside Kacpers ViceTuner — featuring live-switchable **MOTION** (motion-vector + depth generator) and **AMD FidelityFX FSR 3.1** Frame Interpolation, **Exact UI Layer Masks**, **FGNG Anti-Lag Pacer**, **VRR Even-Flip Pacing**, **HDR 10-bit Auto-Detection**, **Scene Cut & HUD Rules**, **On-Screen FPS/Stats/Graph Overlay**, and 1-click FGNG presets (`MOTION 40→120`, `FSR 3.1 40→120`, `MOTION 30→60`, `FSR 3.1 30→60`, `MOTION 60→120`, `Unlocked`).
+### What's New in `v2.7.3` *(HUGE RELEASE: FGNG Frame Gen Tab #1 + GTA VI `01.003.001` & FW 14.xx Support)*
+- **FGNG Frame Gen — The Best Frame Gen Out There, Now Running on Kacper's ViceTuner (`fgng=1`, First Tab):** Integrates [**Swordpdf/ps5-fgng v1.0.0**](https://github.com/Swordpdf/ps5-fgng) (by `bsk193` & `Swordpdf`, GPL-3.0) natively as the **first default tab** in Kacpers ViceTuner — featuring live-switchable **MOTION** (motion-vector + depth generator) and **AMD FidelityFX FSR 3.1** Frame Interpolation, **Exact UI Layer Masks**, **FGNG Anti-Lag Pacer**, **VRR Even-Flip Pacing**, **HDR 10-bit Auto-Detection**, **Scene Cut & HUD Rules**, **On-Screen FPS/Stats/Graph Overlay**, and 1-click FGNG presets (`MOTION 40→120`, `FSR 3.1 40→120`, `MOTION 30→60`, `FSR 3.1 30→60`, `MOTION 60→120`, `Unlocked`).
+- **Automatic Visuals / Quick / Tuning Lock While FGNG Is Active:** Changing options in **Visuals** (ReShade profiles, sliders, Camera FOV/Ultrawide, Anti-Downgrade) or conflicting **Quick / Tuning** tabs breaks FGNG so it won't work. Kacpers ViceTuner now automatically locks those tabs (in both the Web UI and PS5 backend) with a clear warning banner whenever FGNG is ON, keeping FGNG 100% clean and bug-free.
 - **Verified GTA VI `01.003.001` & `01.000`–`01.002` FGNG Support (Base PS5 & PS5 Pro, FW 14.xx):** Uses the verified trailing RW page past `__bss_end` (`0x0e6e3000` on `01.003.001`, `0x0e7c7000` on `01.000`–`01.002`), verified `sceAgcDcbSetFlip` / `scePadReadState` GOT slots and live `TAA2U`/`PSSR` upscaler pointers, COW-safe `mdbg_copyin`-first RW writes (`PTE_RW`-gated DMAP fallback), all-thread `SSTOP` holds with live `ALLPROC` checks, read-only `vm_entry` pre-flight verification before `kernel_mprotect`, and automatic 30 FPS base pacing for `30→60` on 60 Hz displays. *(Requires decrypted FSELF/FPKG Full Mode, 4K output, and ShadowMountPlus / kraken-mount so the game can read `/data/ps5-fg-ng/core.img`.)*
 - **Strict 1 Frame Gen At Once Mutual Exclusion:** Enabling **FGNG Frame Gen** automatically disables ViceTuner's built-in Frame Gen (and vice versa) across the Web UI, `config.txt` loader/clamp, and PS5 runtime injector so the two engines can never conflict.
 

@@ -76,12 +76,36 @@ button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visi
   border-color:rgba(244,63,158,.55)
 }
 .fgng-hero{
-  padding:14px 16px;margin-bottom:14px;border-radius:var(--r);
-  background:linear-gradient(135deg,rgba(244,63,158,.14),rgba(34,211,238,.10));
-  border:1px solid rgba(244,63,158,.36);display:flex;flex-direction:column;gap:8px
+  padding:16px 18px;margin-bottom:14px;border-radius:var(--r);
+  background:linear-gradient(135deg,rgba(244,63,158,.20),rgba(167,139,250,.15) 50%,rgba(34,211,238,.14));
+  border:1px solid rgba(244,63,158,.52);box-shadow:0 0 28px rgba(244,63,158,.14);
+  display:flex;flex-direction:column;gap:10px
 }
 .fgng-hero-top{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px}
-.fgng-title{font-size:15px;font-weight:800;color:#fff;display:flex;align-items:center;gap:8px}
+.fgng-title{font-size:17px;font-weight:800;color:#fff;display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.fgng-announce{
+  padding:11px 14px;border-radius:12px;
+  background:linear-gradient(135deg,rgba(244,63,158,.24),rgba(34,211,238,.18));
+  border:1px solid rgba(34,211,238,.45);
+  color:#fff;font-size:13.5px;font-weight:700;line-height:1.45
+}
+.fgng-announce span{display:block;font-size:12px;font-weight:500;color:#e2e8f0;margin-top:4px}
+.fgng-warn-inline{
+  padding:10px 13px;border-radius:11px;
+  background:rgba(251,191,36,.12);border:1px solid rgba(251,191,36,.44);
+  color:#fde68a;font-size:12.5px;line-height:1.45
+}
+.fgng-warn-inline b{color:#fff}
+.fgng-lock-bar{
+  display:none;padding:14px 16px;margin-bottom:14px;border-radius:var(--r);
+  background:linear-gradient(135deg,rgba(251,191,36,.16),rgba(244,63,158,.14));
+  border:1px solid rgba(251,191,36,.55);color:#fef3c7;font-size:13px;line-height:1.5
+}
+.fgng-lock-bar.show{display:block}
+.fgng-lock-bar b{color:#fff}
+.fgng-lock-bar .lock-t{font-size:14.5px;font-weight:800;color:#fff;margin-bottom:4px}
+.fgng-lock-bar .actions{margin-top:10px}
+.locked-box{opacity:.38;pointer-events:none;filter:grayscale(.35);user-select:none;transition:.15s}
 .fgng-note{font-size:12px;color:var(--mut);line-height:1.4}
 .fgng-note b{color:var(--txt)}
 .sys-bar{
@@ -224,9 +248,9 @@ details.acc .list{border:0;border-radius:0;background:transparent}
 
 <div class="wrap">
 <nav class="tabs" role="tablist">
-  <button class="tab active" data-tab="0">Quick</button>
-  <button class="tab" data-tab="1">Tuning</button>
-  <button class="tab fgng-tab" data-tab="2">FGNG Frame Gen</button>
+  <button class="tab fgng-tab active" data-tab="0">FGNG Frame Gen</button>
+  <button class="tab" data-tab="1">Quick</button>
+  <button class="tab" data-tab="2">Tuning</button>
   <button class="tab" data-tab="3">Visuals</button>
   <button class="tab" data-tab="4">System</button>
 </nav>
@@ -241,51 +265,21 @@ details.acc .list{border:0;border-radius:0;background:transparent}
   <span id="fgAuthor" style="font-size:11px;opacity:.85">by KacperFR &middot; 14.23 ElNino</span>
 </div>
 
-<!-- TAB 0: QUICK -->
+<!-- TAB 0: FGNG FRAME GEN (DEFAULT FIRST TAB) -->
 <section class="pane active" id="pane0">
-  <div class="sec" id="secBase">
-    <div class="sec-h"><span class="sec-t">PS5 Fat / Slim Presets</span><span class="sec-note">1-click apply &amp; save</span></div>
-    <div class="grid" id="pBase"></div>
-  </div>
-  <div class="sec" id="secPro">
-    <div class="sec-h"><span class="sec-t">PS5 Pro Presets</span><span class="sec-note">1-click apply &amp; save</span></div>
-    <div class="grid" id="pPro"></div>
-  </div>
-  <div class="sec">
-    <div class="sec-h"><span class="sec-t">Essential Live Controls</span><span class="sec-note">Changes apply immediately</span></div>
-    <div class="list" id="quickLive"></div>
-  </div>
-</section>
-
-<!-- TAB 1: TUNING -->
-<section class="pane" id="pane1">
-  <details class="acc" open>
-    <summary><span>Display &amp; Resolution</span><span class="acc-s">FPS, Render %, Output, Hz, DRS, LFC</span></summary>
-    <div class="list" id="tunDisp"></div>
-  </details>
-  <details class="acc" open>
-    <summary><span>Frame Generation &amp; Post-FX</span><span class="acc-s">Mode, FPS Cap, Anti-Ghost, HUD Guard, Stability, Debug</span></summary>
-    <div class="list" id="tunFg"></div>
-  </details>
-  <details class="acc">
-    <summary><span>Graphics, Memory &amp; Extras</span><span class="acc-s">Shadows, Reflections, LOD, Heap, Shortcuts</span></summary>
-    <div class="list" id="tunGfx"></div>
-  </details>
-  <div class="actions">
-    <button class="btn btn-pri" id="btnSaveCfg">Save Settings</button>
-    <button class="btn btn-sec" id="btnResetCfg">Reset Defaults</button>
-  </div>
-</section>
-
-<!-- TAB 2: FGNG FRAME GEN -->
-<section class="pane" id="pane2">
   <div class="fgng-hero">
     <div class="fgng-hero-top">
-      <div class="fgng-title">FGNG Frame Gen <span class="ver">v1.0.0 · MOTION &amp; FSR 3.1</span></div>
+      <div class="fgng-title">FGNG Frame Gen <span class="pro-pill">BEST FG</span> <span class="ver">v1.0.0 &middot; MOTION &amp; FSR 3.1</span></div>
       <span class="fbadge pink" id="fgngStatePill">OFF</span>
     </div>
-    <div class="fgng-note" id="fgngLiveSummary">Powered by <b>Swordpdf/ps5-fgng</b> (MOTION + AMD FidelityFX FSR 3.1 + Exact UI Masks + Anti-Lag + VRR Pacer). Supports <b>GTA VI 01.000&ndash;01.002 &amp; 01.003.001</b> (requires FSELF/dump &amp; 4K output).</div>
-    <div class="fgng-note"><b>Only 1 Frame Gen allowed at once:</b> Enabling FGNG automatically turns OFF ViceTuner&rsquo;s built-in Frame Gen (and vice versa). Enable before launching GTA VI so FGNG can reserve scan-out buffers cleanly.</div>
+    <div class="fgng-announce">
+      THE BEST FRAME GEN OUT THERE &mdash; NOW RUNNING NATIVELY ON KACPER&rsquo;S VICETUNER!
+      <span>Powered by <b>Swordpdf/ps5-fgng</b> (<b>MOTION</b> motion-vector + depth &amp; <b>AMD FidelityFX FSR 3.1</b> + <b>Exact 4K UI Layer Masks</b> + <b>Anti-Lag</b> + <b>VRR Even-Flip Pacing</b>). Verified rock-solid on <b>GTA VI 01.003.001 &amp; 01.000&ndash;01.002</b> (Base PS5 &amp; PS5 Pro, FW 14.xx).</span>
+    </div>
+    <div class="fgng-warn-inline">
+      <b>IMPORTANT &mdash; Do NOT change options in Visuals or other tabs while FGNG is ON:</b> Changing options in <b>Visuals</b> (ReShade profiles, sliders, Camera FOV/Ultrawide, Anti-Downgrade) or conflicting <b>Quick / Tuning</b> settings causes bugs and <b>FGNG will NOT work</b>. Those tabs are automatically locked whenever FGNG is enabled so your Frame Gen stays 100% smooth and clean.
+    </div>
+    <div class="fgng-note" id="fgngLiveSummary"><b>Only 1 Frame Gen allowed at once:</b> Enabling FGNG automatically turns OFF ViceTuner&rsquo;s built-in Frame Gen (and vice versa). Enable before launching GTA VI so FGNG can reserve scan-out buffers cleanly (requires FSELF/dump, 4K output &amp; ShadowMountPlus / kraken-mount).</div>
     <div class="fg-badges" id="fgngBadges"></div>
   </div>
   <div class="sec">
@@ -306,21 +300,87 @@ details.acc .list{border:0;border-radius:0;background:transparent}
   </div>
 </section>
 
+<!-- TAB 1: QUICK -->
+<section class="pane" id="pane1">
+  <div class="fgng-lock-bar" id="fgngLockQuick">
+    <div class="lock-t">Quick Tab Locked &mdash; FGNG Frame Gen is ON</div>
+    Changing other options in <b>Quick</b>, <b>Tuning</b>, or <b>Visuals</b> while FGNG is active causes bugs and <b>FGNG will NOT work</b>. Configure everything in the <b>FGNG Frame Gen</b> tab, or turn FGNG OFF first to use ViceTuner&rsquo;s other presets.
+    <div class="actions">
+      <button class="btn btn-pri" type="button" onclick="setTab(0)">Go to FGNG Frame Gen</button>
+      <button class="btn btn-sec" type="button" onclick="turnOffFgng()">Turn Off FGNG</button>
+    </div>
+  </div>
+  <div id="quickBody">
+    <div class="sec" id="secBase">
+      <div class="sec-h"><span class="sec-t">PS5 Fat / Slim Presets</span><span class="sec-note">1-click apply &amp; save</span></div>
+      <div class="grid" id="pBase"></div>
+    </div>
+    <div class="sec" id="secPro">
+      <div class="sec-h"><span class="sec-t">PS5 Pro Presets</span><span class="sec-note">1-click apply &amp; save</span></div>
+      <div class="grid" id="pPro"></div>
+    </div>
+    <div class="sec">
+      <div class="sec-h"><span class="sec-t">Essential Live Controls</span><span class="sec-note">Changes apply immediately</span></div>
+      <div class="list" id="quickLive"></div>
+    </div>
+  </div>
+</section>
+
+<!-- TAB 2: TUNING -->
+<section class="pane" id="pane2">
+  <div class="fgng-lock-bar" id="fgngLockTuning">
+    <div class="lock-t">Tuning Tab Locked &mdash; FGNG Frame Gen is ON</div>
+    Changing options in <b>Tuning</b> (Display, Resolution, Graphics, or Built-in FG) while FGNG is active causes bugs and <b>FGNG will NOT work</b>. Manage FGNG in the <b>FGNG Frame Gen</b> tab, or turn FGNG OFF first if you want to edit Tuning options.
+    <div class="actions">
+      <button class="btn btn-pri" type="button" onclick="setTab(0)">Go to FGNG Frame Gen</button>
+      <button class="btn btn-sec" type="button" onclick="turnOffFgng()">Turn Off FGNG</button>
+    </div>
+  </div>
+  <div id="tuningBody">
+    <details class="acc" open>
+      <summary><span>Display &amp; Resolution</span><span class="acc-s">FPS, Render %, Output, Hz, DRS, LFC</span></summary>
+      <div class="list" id="tunDisp"></div>
+    </details>
+    <details class="acc" open>
+      <summary><span>Frame Generation &amp; Post-FX</span><span class="acc-s">Mode, FPS Cap, Anti-Ghost, HUD Guard, Stability, Debug</span></summary>
+      <div class="list" id="tunFg"></div>
+    </details>
+    <details class="acc">
+      <summary><span>Graphics, Memory &amp; Extras</span><span class="acc-s">Shadows, Reflections, LOD, Heap, Shortcuts</span></summary>
+      <div class="list" id="tunGfx"></div>
+    </details>
+    <div class="actions">
+      <button class="btn btn-pri" id="btnSaveCfg">Save Settings</button>
+      <button class="btn btn-sec" id="btnResetCfg">Reset Defaults</button>
+    </div>
+  </div>
+</section>
+
 <!-- TAB 3: VISUALS -->
 <section class="pane" id="pane3">
-  <div class="sec">
-    <div class="sec-h"><span class="sec-t">Timecycle Visual Profiles</span><span class="sec-note">Instant live &middot; zero flicker</span></div>
-    <div class="grid-vis" id="presets"></div>
+  <div class="fgng-lock-bar" id="fgngLockVis">
+    <div class="lock-t">Visuals Locked &mdash; FGNG Frame Gen is ON</div>
+    Changing options in <b>Visuals</b> (ReShade profiles, Color/Exposure/PostFX sliders, Camera FOV/Ultrawide, or Anti-Downgrade) while FGNG is active causes bugs and <b>FGNG will NOT work</b>. All Visuals options are locked while FGNG is enabled &mdash; use FGNG&rsquo;s built-in Sharpening &amp; Color options in the <b>FGNG Frame Gen</b> tab, or turn FGNG OFF first.
+    <div class="actions">
+      <button class="btn btn-pri" type="button" onclick="setTab(0)">Go to FGNG Frame Gen</button>
+      <button class="btn btn-sec" type="button" onclick="turnOffFgng()">Turn Off FGNG</button>
+    </div>
   </div>
-  <div class="sec">
-    <div class="sec-h"><span class="sec-t">Color, Exposure &amp; PostFX</span><span class="sec-note">Instant live</span></div>
-    <div class="list" id="sliders"></div>
-    <div class="actions"><button class="btn btn-sec" id="btnResetSliders">Reset Sliders</button></div>
-  </div>
-  <div class="sec">
-    <div class="sec-h"><span class="sec-t">Camera &amp; Anti-Downgrade</span><span class="sec-note">Instant live</span></div>
-    <div class="list" id="camRows"></div>
-    <div class="actions"><button class="btn btn-sec" id="btnResetCam">Reset Camera &amp; Anti-Downgrade</button></div>
+  <div id="visBody">
+    <div class="sec">
+      <div class="sec-h"><span class="sec-t">Timecycle Visual Profiles</span><span class="sec-note">Instant live &middot; zero flicker</span></div>
+      <div class="grid-vis" id="presets"></div>
+    </div>
+    <div class="sec">
+      <div class="sec-h"><span class="sec-t">Color, Exposure &amp; PostFX</span><span class="sec-note">Instant live</span></div>
+      <div class="list" id="sliders"></div>
+      <div class="actions"><button class="btn btn-sec" id="btnResetSliders">Reset Sliders</button></div>
+    </div>
+    <div class="sec">
+      <div class="sec-h"><span class="sec-t">Camera &amp; Anti-Downgrade</span><span class="sec-note">Instant live</span></div>
+      <div class="list" id="camRows"></div>
+      <div class="actions"><button class="btn btn-sec" id="btnResetCam">Reset Camera &amp; Anti-Downgrade</button></div>
+    </div>
   </div>
 </section>
 
@@ -403,7 +463,7 @@ const FGNG_TUNE_CFG=[
   {k:'fgng_vrr_pace',l:'VRR Even-Flip Pacing',s:'Dedicated in-game pacer thread spreads generated flips evenly on VRR displays (eliminates burst judder)',t:'seg',vals:[0,1,2],names:['OFF','Auto VRR','Force VRR'],live:1,dis:()=>state.xom_mode?XOM_MSG:(!+state.config.fgng?'Enable FGNG Frame Gen first':'')},
   {k:'fgng_queue',l:'Flip Queue Depth',s:'1 = lowest latency (more sensitive to dips), 2 = balanced default, 3-4 = smoothest buffering',t:'seg',vals:[1,2,3,4],names:['1','2','3','4'],live:1,dis:()=>state.xom_mode?XOM_MSG:(!+state.config.fgng?'Enable FGNG Frame Gen first':'')},
   {k:'fgng_sharpen',l:'FGNG Sharpening',s:'Post-pass sharpening strength (0 = OFF, 40 = Low, 68 = Medium, 92 = High)',t:'sel',vals:[0,20,40,68,92,100],names:['OFF','20%','40% (Low)','68% (Med)','92% (High)','100%'],live:1,dis:()=>state.xom_mode?XOM_MSG:(!+state.config.fgng?'Enable FGNG Frame Gen first':'')},
-  {k:'fgng_color',l:'FGNG Color &amp; Contrast',s:'Optional FGNG post-pass color boost (keep OFF if using ViceTuner Visuals ReShade profiles)',t:'seg',vals:[0,1,2,3],names:['OFF','Subtle','Vivid','Cinema'],live:1,dis:()=>state.xom_mode?XOM_MSG:(!+state.config.fgng?'Enable FGNG Frame Gen first':'')}
+  {k:'fgng_color',l:'FGNG Color &amp; Contrast',s:'Built-in FGNG post-pass color boost (Subtle / Vivid / Cinema &mdash; safe while FGNG is active!)',t:'seg',vals:[0,1,2,3],names:['OFF','Subtle','Vivid','Cinema'],live:1,dis:()=>state.xom_mode?XOM_MSG:(!+state.config.fgng?'Enable FGNG Frame Gen first':'')}
 ];
 const VIS_PRESETS=[
   {id:0,n:'Stock',d:'Original Rockstar lighting &amp; colors',c:'#8e8e93'},
@@ -517,15 +577,32 @@ function enforceSingleFg(key,newVal){
   return switched;
 }
 
+function fgngLocked(){return !!+state.config.fgng;}
+async function turnOffFgng(){state.config.fgng=0;renderAllCfg();await saveCfg('FGNG Frame Gen: OFF \u2014 Visuals & Tuning unlocked');}
+function updateFgngLocks(){
+  const lk=fgngLocked();
+  ['fgngLockQuick','fgngLockTuning','fgngLockVis'].forEach(id=>{const e=document.getElementById(id);if(e)e.classList.toggle('show',lk);});
+  ['quickBody','tuningBody','visBody'].forEach(id=>{
+    const e=document.getElementById(id);if(!e)return;
+    e.classList.toggle('locked-box',lk);
+    e.querySelectorAll('button,input,select').forEach(c=>{if(lk)c.disabled=true;});
+  });
+  ['btnSaveCfg','btnResetCfg','btnResetSliders','btnResetCam'].forEach(id=>{
+    const b=document.getElementById(id);if(b)b.disabled=lk;
+  });
+}
+
 async function saveCfg(msg){await fetch('/api/config',{method:'POST',body:Object.entries(state.config).map(([k,v])=>k+'='+v).join('&')});if(msg)toast(msg);}
-function renderPresetTiles(elId,list){
+function renderPresetTiles(elId,list,allowWhenFgng){
   const el=document.getElementById(elId);if(!el)return;el.innerHTML='';
+  const lk=!allowWhenFgng&&fgngLocked();
   list.forEach(p=>{
-    const b=document.createElement('button');b.className='tile';
+    const b=document.createElement('button');b.className='tile';b.disabled=lk;
     const match=Object.entries(p.c).every(([k,v])=>(state.config[k]!=null?+state.config[k]:-99)===v);
     if(match)b.classList.add('sel');
     b.innerHTML='<div class="tile-top"><div class="tile-n">'+p.n+'</div><span class="tile-tag">'+(match?'Active':p.t)+'</span></div><div class="tile-d">'+p.d+'</div>';
     b.onclick=async()=>{
+      if(!allowWhenFgng&&fgngLocked()){toast('Turn OFF FGNG first \u2014 changing other options breaks FGNG');return;}
       const wasFg=+state.config.fg,wasFgng=+state.config.fgng;
       Object.assign(state.config,p.c);
       if(+state.config.fgng)state.config.fg=0;else if(+state.config.fg)state.config.fgng=0;
@@ -537,20 +614,22 @@ function renderPresetTiles(elId,list){
     el.appendChild(b);
   });
 }
-function renderCfgRows(elId,list){
+function renderCfgRows(elId,list,allowWhenFgng){
   const el=document.getElementById(elId);if(!el)return;el.innerHTML='';
+  const fgngLk=!allowWhenFgng&&fgngLocked();
   list.forEach(d=>{
     if(d.m==='pro'&&!state.is_pro)return;
     if(d.m==='base'&&state.is_pro)return;
     const defVal=d.vals?d.vals[0]:0;
     const cur=state.config[d.k]!=null?+state.config[d.k]:defVal;
-    const dis=d.dis?d.dis():'';
+    const dis=fgngLk?'Locked while FGNG is ON (changing other options breaks FGNG)':(d.dis?d.dis():'');
     const r=document.createElement('div');r.className='row'+(dis?' dis':'');
     r.innerHTML='<div><div class="rl">'+d.l+'</div><div class="rs">'+(dis||d.s)+'</div></div>';
     const isLive=!!(d.live||(d.xom_live&&state.xom_mode));
     if(d.t==='sw'){
       const sw=document.createElement('button');sw.className='sw'+(cur?' on':'');sw.disabled=!!dis;
       sw.onclick=async()=>{
+        if(!allowWhenFgng&&fgngLocked()){toast('Turn OFF FGNG first \u2014 changing other options breaks FGNG');return;}
         const nv=cur?0:1;
         state.config[d.k]=nv;
         const swNote=enforceSingleFg(d.k,nv);
@@ -561,13 +640,13 @@ function renderCfgRows(elId,list){
     }else if(d.t==='sel'){
       const s=document.createElement('select');s.className='sel-box';s.disabled=!!dis;
       d.vals.forEach((v,idx)=>{const o=document.createElement('option');o.value=v;o.textContent=d.names[idx];if(cur===v)o.selected=true;s.appendChild(o);});
-      s.onchange=async()=>{state.config[d.k]=+s.value;renderAllCfg();if(isLive)await saveCfg(d.l+': '+s.options[s.selectedIndex].text);};
+      s.onchange=async()=>{if(!allowWhenFgng&&fgngLocked()){toast('Turn OFF FGNG first');return;}state.config[d.k]=+s.value;renderAllCfg();if(isLive)await saveCfg(d.l+': '+s.options[s.selectedIndex].text);};
       r.appendChild(s);
     }else{
       const sg=document.createElement('div');sg.className='seg';
       d.vals.forEach((v,idx)=>{
         const pb=document.createElement('button');pb.className='seg-b'+(cur===v?' on':'');pb.innerHTML=d.names[idx];pb.disabled=!!dis;
-        pb.onclick=async()=>{state.config[d.k]=v;renderAllCfg();if(isLive)await saveCfg(d.l+': '+pb.textContent);};
+        pb.onclick=async()=>{if(!allowWhenFgng&&fgngLocked()){toast('Turn OFF FGNG first');return;}state.config[d.k]=v;renderAllCfg();if(isLive)await saveCfg(d.l+': '+pb.textContent);};
         sg.appendChild(pb);
       });
       r.appendChild(sg);
@@ -578,59 +657,66 @@ function renderCfgRows(elId,list){
 function renderAllCfg(){
   document.getElementById('secBase').style.display=state.is_pro?'none':'';
   document.getElementById('secPro').style.display=state.is_pro?'':'none';
-  renderPresetTiles('pBase',BASE_PRESETS);renderPresetTiles('pPro',PRO_PRESETS);
-  renderPresetTiles('fgngPresets',FGNG_PRESETS);
-  renderCfgRows('quickLive',state.xom_mode?XOM_QUICK_CFG:QUICK_CFG);
-  renderCfgRows('tunDisp',TUN_DISP);renderCfgRows('tunFg',TUN_FG);renderCfgRows('tunGfx',TUN_GFX);
-  renderCfgRows('fgngCore',FGNG_CORE_CFG);renderCfgRows('fgngTune',FGNG_TUNE_CFG);
-  const scOn=state.config.shortcuts==null||+state.config.shortcuts!==0;
+  renderPresetTiles('pBase',BASE_PRESETS,false);renderPresetTiles('pPro',PRO_PRESETS,false);
+  renderPresetTiles('fgngPresets',FGNG_PRESETS,true);
+  renderCfgRows('quickLive',state.xom_mode?XOM_QUICK_CFG:QUICK_CFG,false);
+  renderCfgRows('tunDisp',TUN_DISP,false);renderCfgRows('tunFg',TUN_FG,false);renderCfgRows('tunGfx',TUN_GFX,false);
+  renderCfgRows('fgngCore',FGNG_CORE_CFG,true);renderCfgRows('fgngTune',FGNG_TUNE_CFG,true);
+  const scOn=(state.config.shortcuts==null||+state.config.shortcuts!==0)&&!fgngLocked();
   const scL=document.getElementById('scList'),scN=document.getElementById('scNote');
   if(scL)scL.style.opacity=scOn?'1':'.45';
-  if(scN)scN.textContent=scOn?'Hold L1 + R1 (L2/R2 released) \u00b7 Active':'Disabled in Tuning \u2192 Graphics & Extras';
+  if(scN)scN.textContent=fgngLocked()?'Paused while FGNG Frame Gen is ON':(scOn?'Hold L1 + R1 (L2/R2 released) \u00b7 Active':'Disabled in Tuning \u2192 Graphics & Extras');
+  renderVis();renderSliders();renderCam();
+  updateFgngLocks();
 }
 function renderVis(){
   const el=document.getElementById('presets');el.innerHTML='';
+  const lk=fgngLocked();
   VIS_PRESETS.forEach(p=>{
-    const b=document.createElement('button');b.className='tile'+(state.preset===p.id?' sel':'');
+    const b=document.createElement('button');b.className='tile'+(state.preset===p.id?' sel':'');b.disabled=lk;
     b.innerHTML='<div class="tile-top"><div class="tile-n">'+p.n+'</div><span class="swatch" style="background:'+p.c+'"></span></div><div class="tile-d">'+p.d+'</div>';
-    b.onclick=async()=>{state.preset=p.id;await fetch('/api/preset',{method:'POST',body:'preset='+p.id});await loadStatus(true);toast('Profile: '+b.querySelector('.tile-n').textContent);};
+    b.onclick=async()=>{if(fgngLocked()){toast('Visuals locked while FGNG is ON');return;}state.preset=p.id;await fetch('/api/preset',{method:'POST',body:'preset='+p.id});await loadStatus(true);toast('Profile: '+b.querySelector('.tile-n').textContent);};
     el.appendChild(b);
   });
 }
 function renderSliders(){
   const el=document.getElementById('sliders');el.innerHTML='';
+  const lk=fgngLocked();
   SLIDER_DEF.forEach(d=>{
     const cur=state.sliders[d.k]!=null?+state.sliders[d.k]:1;
-    const r=document.createElement('div');r.className='row';
+    const r=document.createElement('div');r.className='row'+(lk?' dis':'');
     r.innerHTML='<div><div class="rl">'+d.l+'</div><div class="rs">'+d.s+'</div></div><div class="rng-wrap"><button class="stp" type="button">&minus;</button><input type="range" min="'+d.min+'" max="'+d.max+'" step="'+d.step+'" value="'+cur+'"><button class="stp" type="button">+</button><span class="val">'+cur.toFixed(2)+'</span></div>';
     const inp=r.querySelector('input'),vl=r.querySelector('.val'),bs=r.querySelectorAll('.stp');
-    const apply=v=>{v=Math.round(Math.max(d.min,Math.min(d.max,v))*100)/100;inp.value=v;state.sliders[d.k]=v;vl.textContent=v.toFixed(2);fetch('/api/sliders',{method:'POST',body:d.k+'='+v.toFixed(2)});};
+    inp.disabled=lk;bs[0].disabled=lk;bs[1].disabled=lk;
+    const apply=v=>{if(fgngLocked()){toast('Visuals locked while FGNG is ON');return;}v=Math.round(Math.max(d.min,Math.min(d.max,v))*100)/100;inp.value=v;state.sliders[d.k]=v;vl.textContent=v.toFixed(2);fetch('/api/sliders',{method:'POST',body:d.k+'='+v.toFixed(2)});};
     inp.oninput=()=>apply(+inp.value);bs[0].onclick=()=>apply(+inp.value-d.step);bs[1].onclick=()=>apply(+inp.value+d.step);
     el.appendChild(r);
   });
   TOG_DEF.forEach(t=>{
     const on=!!state.sliders[t.k];
-    const r=document.createElement('div');r.className='row';
+    const r=document.createElement('div');r.className='row'+(lk?' dis':'');
     r.innerHTML='<div><div class="rl">'+t.l+'</div><div class="rs">'+t.s+'</div></div>';
-    const sw=document.createElement('button');sw.className='sw'+(on?' on':'');
-    sw.onclick=()=>{const nv=on?0:1;state.sliders[t.k]=nv;state.config[t.k]=nv;renderSliders();fetch('/api/sliders',{method:'POST',body:t.k+'='+nv});};
+    const sw=document.createElement('button');sw.className='sw'+(on?' on':'');sw.disabled=lk;
+    sw.onclick=()=>{if(fgngLocked()){toast('Visuals locked while FGNG is ON');return;}const nv=on?0:1;state.sliders[t.k]=nv;state.config[t.k]=nv;renderSliders();fetch('/api/sliders',{method:'POST',body:t.k+'='+nv});};
     r.appendChild(sw);el.appendChild(r);
   });
 }
 function renderCam(){
   const el=document.getElementById('camRows');el.innerHTML='';
+  const lk=fgngLocked();
   const fov=state.camera.fov_scale!=null?+state.camera.fov_scale:1;
-  const r1=document.createElement('div');r1.className='row';
+  const r1=document.createElement('div');r1.className='row'+(lk?' dis':'');
   r1.innerHTML='<div><div class="rl">Camera FOV Multiplier</div><div class="rs">Wider field of view (0.70x &ndash; 1.40x)</div></div><div class="rng-wrap"><button class="stp" type="button">&minus;</button><input type="range" min="0.70" max="1.40" step="0.05" value="'+fov+'"><button class="stp" type="button">+</button><span class="val">'+fov.toFixed(2)+'x</span></div>';
   const fi=r1.querySelector('input'),fv=r1.querySelector('.val'),fb=r1.querySelectorAll('.stp');
-  const applyFov=v=>{v=Math.round(Math.max(0.70,Math.min(1.40,v))*100)/100;fi.value=v;state.camera.fov_scale=v;fv.textContent=v.toFixed(2)+'x';fetch('/api/camera',{method:'POST',body:'fov_scale='+v.toFixed(2)});};
+  fi.disabled=lk;fb[0].disabled=lk;fb[1].disabled=lk;
+  const applyFov=v=>{if(fgngLocked()){toast('Visuals locked while FGNG is ON');return;}v=Math.round(Math.max(0.70,Math.min(1.40,v))*100)/100;fi.value=v;state.camera.fov_scale=v;fv.textContent=v.toFixed(2)+'x';fetch('/api/camera',{method:'POST',body:'fov_scale='+v.toFixed(2)});};
   fi.oninput=()=>applyFov(+fi.value);fb[0].onclick=()=>applyFov(+fi.value-0.05);fb[1].onclick=()=>applyFov(+fi.value+0.05);
   el.appendChild(r1);
-  const r2=document.createElement('div');r2.className='row';
+  const r2=document.createElement('div');r2.className='row'+(lk?' dis':'');
   r2.innerHTML='<div><div class="rl">Ultrawide Aspect Ratio</div><div class="rs">Fix 3D proportions on 21:9 / 32:9 monitors</div></div><div class="seg"></div>';
   ASP_DEF.forEach(a=>{
-    const b=document.createElement('button');b.className='seg-b'+(state.camera.aspect_mode===a.v?' on':'');b.textContent=a.n;
-    b.onclick=()=>{state.camera.aspect_mode=a.v;renderCam();fetch('/api/camera',{method:'POST',body:'aspect_mode='+a.v});toast('Aspect: '+a.n);};
+    const b=document.createElement('button');b.className='seg-b'+(state.camera.aspect_mode===a.v?' on':'');b.textContent=a.n;b.disabled=lk;
+    b.onclick=()=>{if(fgngLocked()){toast('Visuals locked while FGNG is ON');return;}state.camera.aspect_mode=a.v;renderCam();fetch('/api/camera',{method:'POST',body:'aspect_mode='+a.v});toast('Aspect: '+a.n);};
     r2.querySelector('.seg').appendChild(b);
   });
   el.appendChild(r2);
@@ -640,10 +726,10 @@ function renderCam(){
     {k:'quality_lock',l:'Action-Mode Quality Lock',s:'Blocks shadow/fog cuts during chases &amp; action'}
   ].forEach(x=>{
     const on=!!state[x.k];
-    const r=document.createElement('div');r.className='row';
+    const r=document.createElement('div');r.className='row'+(lk?' dis':'');
     r.innerHTML='<div><div class="rl">'+x.l+'</div><div class="rs">'+x.s+'</div></div>';
-    const sw=document.createElement('button');sw.className='sw'+(on?' on':'');
-    sw.onclick=()=>{const nv=on?0:1;state[x.k]=nv;state.config[x.k]=nv;renderCam();fetch('/api/antidowngrade',{method:'POST',body:x.k+'='+nv});};
+    const sw=document.createElement('button');sw.className='sw'+(on?' on':'');sw.disabled=lk;
+    sw.onclick=()=>{if(fgngLocked()){toast('Visuals locked while FGNG is ON');return;}const nv=on?0:1;state[x.k]=nv;state.config[x.k]=nv;renderCam();fetch('/api/antidowngrade',{method:'POST',body:x.k+'='+nv});};
     r.appendChild(sw);el.appendChild(r);
   });
 }
@@ -682,15 +768,16 @@ async function loadDiag(){
   }catch(e){}
 }
 document.getElementById('btnRefDiag').onclick=()=>loadDiag().then(()=>toast('Diagnostics refreshed'));
-document.getElementById('btnSaveCfg').onclick=()=>saveCfg('Saved to /data/vicetuner/config.txt');
+document.getElementById('btnSaveCfg').onclick=()=>{if(fgngLocked()){toast('Turn OFF FGNG first');return;}saveCfg('Saved to /data/vicetuner/config.txt');};
 document.getElementById('btnSaveFgng').onclick=()=>saveCfg('Saved FGNG settings to /data/vicetuner/config.txt');
-document.getElementById('btnOffFgng').onclick=async()=>{state.config.fgng=0;renderAllCfg();await saveCfg('FGNG Frame Gen: OFF');};
+document.getElementById('btnOffFgng').onclick=()=>turnOffFgng();
 document.getElementById('btnResetCfg').onclick=async()=>{
+  if(fgngLocked()){toast('Turn OFF FGNG first');return;}
   Object.assign(state.config,{fps:60,fg:0,fgng:0,fgng_generator:0,fgng_mode:0,fgng_sharpen:0,fgng_color:0,fgng_scenes:0,fgng_hud:0,fgng_ui_masks:1,fgng_anti_lag:0,fgng_fps_counter:1,fgng_hdr:0,fgng_queue:2,fgng_vrr_pace:1,fg_mode:1,fg_target_fps:0,fg_min_fps:0,fg_anti_ghost:0,fg_hud_guard:0,fg_scene_cut:0,fg_pacing:0,fg_debug:0,fg_enhanced_hud:0,fg_sharpness:0,fg_depth_fx:0,fg_dof_focus:50,reflex:0,atw:1,lfc:0,shortcuts:1,skip_intro:0,drs:0,refresh_hz:0,res_pct:50,output_res:0,close_fix:0,weather_fix:0,auto_fps:0,low_shadows:0,low_reflections:0,low_volumetric:0,low_bvh:0,lod_scale:0,motion_blur:1,pro_highres:0,base_highres:0,pro_rt_half:0,pro_taa2u:0});
   renderAllCfg();await saveCfg('Config reset to defaults');
 };
-document.getElementById('btnResetSliders').onclick=async()=>{await fetch('/api/preset',{method:'POST',body:'preset=0'});await loadStatus(true);toast('Sliders reset');};
-document.getElementById('btnResetCam').onclick=async()=>{state.camera={fov_scale:1,aspect_mode:0};state.sky_fix=0;state.lod_lock=0;state.quality_lock=0;state.config.sky_fix=0;state.config.lod_lock=0;state.config.quality_lock=0;await fetch('/api/camera',{method:'POST',body:'fov_scale=1.00&aspect_mode=0'});await fetch('/api/antidowngrade',{method:'POST',body:'sky_fix=0&lod_lock=0&quality_lock=0'});renderCam();toast('Camera & Anti-Downgrade reset');};
+document.getElementById('btnResetSliders').onclick=async()=>{if(fgngLocked()){toast('Visuals locked while FGNG is ON');return;}await fetch('/api/preset',{method:'POST',body:'preset=0'});await loadStatus(true);toast('Sliders reset');};
+document.getElementById('btnResetCam').onclick=async()=>{if(fgngLocked()){toast('Visuals locked while FGNG is ON');return;}state.camera={fov_scale:1,aspect_mode:0};state.sky_fix=0;state.lod_lock=0;state.quality_lock=0;state.config.sky_fix=0;state.config.lod_lock=0;state.config.quality_lock=0;await fetch('/api/camera',{method:'POST',body:'fov_scale=1.00&aspect_mode=0'});await fetch('/api/antidowngrade',{method:'POST',body:'sky_fix=0&lod_lock=0&quality_lock=0'});renderCam();toast('Camera & Anti-Downgrade reset');};
 
 function cfgText(){return Object.entries(state.config).map(([k,v])=>k+'='+v).join('\n');}
 function copyText(txt,msg){if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(txt).then(()=>toast(msg),()=>fallbackCopy(txt,msg));}else fallbackCopy(txt,msg);}
@@ -801,7 +888,7 @@ async function loadStatus(full=true){
     if(full){
       state.preset=j.preset;state.sliders=j.sliders;state.config=j.config;state.is_pro=j.is_pro?1:0;
       state.camera=j.camera||state.camera;state.lod_lock=j.lod_lock||0;state.sky_fix=j.sky_fix||0;state.quality_lock=j.quality_lock||0;state.vrr_on=vrrOn;state.xom_mode=xomN;
-      renderAllCfg();renderVis();renderSliders();renderCam();
+      renderAllCfg();
     }
   }catch(e){}
 }

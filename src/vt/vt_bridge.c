@@ -1261,6 +1261,12 @@ static void on_config_save_cb(struct vt_state *st) {
         }
         xom_keepalive_tick(st);
         xom_gfx_tick(st, now_ms());
+    } else if (st->cfg.fgng) {
+        /* While FGNG is active, keep Visuals/Timecycle/Anti-Downgrade stock so FGNG never bugs out. */
+        st->shm.enabled = 0u;
+        st->shm.count   = 0u;
+        push_shm_to_game(st);
+        push_fg_ctrl_to_game(st);
     } else {
         push_shm_to_game(st);
         apply_antidowngrade_to_game(st);
@@ -1449,6 +1455,17 @@ void vt_bridge_attach_ex(uint32_t pid, uint64_t base, int xom_mode) {
         g_fov_hook_rc = VT_HOOK_ALREADY;
         g_asp_hook_rc = VT_HOOK_ALREADY;
         xom_keepalive_tick(&g_st);
+    } else if (g_st.cfg.fgng) {
+        /* Leave Visuals/Timecycle, Camera & Anti-Downgrade completely stock while FGNG is active
+         * so nothing can conflict with FGNG's render/swapchain pipeline. */
+        g_st.shm.enabled = 0u;
+        g_st.shm.count   = 0u;
+        g_tc_hook_rc     = VT_HOOK_ALREADY;
+        g_fov_hook_rc    = VT_HOOK_ALREADY;
+        g_asp_hook_rc    = VT_HOOK_ALREADY;
+        push_fg_ctrl_to_game(&g_st);
+        if (g_io.log_fn)
+            g_io.log_fn("INFO", "vt: FGNG active - Visuals, Camera & Anti-Downgrade locked stock for stability");
     } else {
         install_timecycle_hook(&g_st);
         push_camera_to_game(&g_st);
@@ -1600,7 +1617,7 @@ void vt_bridge_poll(int timeout_ms) {
      *   Left/Right : cycle the 16 ReShade presets live
      *   Up         : cycle FrameGen modes live
      *   R3         : cycle live render scale % (45%..boot res_pct, #101) */
-    if (g_io.write_mem && g_st.cfg.shortcuts) {
+    if (g_io.write_mem && g_st.cfg.shortcuts && !g_st.cfg.fgng && g_st.fgng_state == 0u) {
         uint32_t btns = 0u;
         if (g_io.read_mem((uint32_t)g_st.game_pid, g_st.game_base + prof->vt_pad_btn_rva,
                           (uint8_t *)&btns, sizeof(btns)) == 0) {
