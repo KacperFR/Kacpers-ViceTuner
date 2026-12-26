@@ -554,8 +554,10 @@ static int fgng_wr_rw(uint32_t pid, uint64_t at, const void *buf, size_t n) {
         if (k > n)
             k = n;
 
+        int mdbg_rc = -1, ptw_rc = -1;
         /* 1. Safe kernel COW write via mdbg_copyin() + inverted-sentinel readback */
-        if (mdbg_copyin((pid_t)pid, src, (intptr_t)at, k) == 0) {
+        mdbg_rc = mdbg_copyin((pid_t)pid, src, (intptr_t)at, k);
+        if (mdbg_rc == 0) {
             for (i = 0; i < k; i++)
                 back[i] = (uint8_t)~src[i];
             if (mdbg_copyout((pid_t)pid, (intptr_t)at, back, k) == 0 &&
@@ -566,19 +568,24 @@ static int fgng_wr_rw(uint32_t pid, uint64_t at, const void *buf, size_t n) {
 
         /* 2. Fallback ONLY if mdbg_copyin failed AND hardware PTE already has RW=1 */
         if (!ok) {
-            if (!fgng_proc_gone(pid) && fgng_proc_ok(pid) && fgng_fence_ok(pid) &&
-                ptwalk_write_rw_only(pid, at, src, k) == PTWALK_OK) {
-                for (i = 0; i < k; i++)
-                    back[i] = (uint8_t)~src[i];
-                if (mdbg_copyout((pid_t)pid, (intptr_t)at, back, k) == 0 &&
-                    memcmp(back, src, k) == 0) {
-                    ok = 1;
+            if (!fgng_proc_gone(pid) && fgng_proc_ok(pid) && fgng_fence_ok(pid)) {
+                ptw_rc = ptwalk_write_rw_only(pid, at, src, k);
+                if (ptw_rc == PTWALK_OK) {
+                    for (i = 0; i < k; i++)
+                        back[i] = (uint8_t)~src[i];
+                    if (mdbg_copyout((pid_t)pid, (intptr_t)at, back, k) == 0 &&
+                        memcmp(back, src, k) == 0) {
+                        ok = 1;
+                    }
                 }
             }
         }
 
-        if (!ok)
+        if (!ok) {
+            logmsg("WARN", "fgng: rw_write failed at 0x%llx (%zu B): mdbg_rc=%d ptw_rc=%d pte_rw=%d",
+                   (unsigned long long)at, k, mdbg_rc, ptw_rc, ptwalk_is_writable_pte(pid, at));
             return -1;
+        }
 
         at += k;
         src += k;
@@ -607,14 +614,15 @@ static int fgng_ui_wr(pid_t pid, uint64_t at, const void *buf, size_t n) {
     return fgng_wr_rw((uint32_t)pid, at, buf, n);
 }
 
-/* Verify VMA covering [lo .. lo + len) has exact protection want_prot via sysctl. */
-static int fgng_vma_check_prot(uint32_t pid, uint64_t lo, uint64_t len, uint32_t want_prot) {
+/* Verify VMA covering [lo .. lo + len) is mapped RW and NOT executable via sysctl. */
+static int fgng_vma_check_rw(uint32_t pid, uint64_t lo, uint64_t len, uint32_t *out_prot) {
     int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, (int)pid };
     size_t vm_sz = 0;
     uint8_t *vm_buf, *ptr;
     uint64_t hi = lo + len;
     int ok = 0;
 
+    if (out_prot) *out_prot = 0u;
     if (!lo || !len || hi < lo)
         return 0;
     if (sysctl(mib, 4, NULL, &vm_sz, NULL, 0) != 0 || vm_sz == 0u)
@@ -633,7 +641,10 @@ static int fgng_vma_check_prot(uint32_t pid, uint64_t lo, uint64_t len, uint32_t
             break;
         ptr += (size_t)kv->kve_structsize;
         if (lo >= kv->kve_start && hi <= kv->kve_end) {
-            ok = ((uint32_t)kv->kve_protection == want_prot) ? 1 : 0;
+            uint32_t prot = (uint32_t)kv->kve_protection;
+            if (out_prot) *out_prot = prot;
+            ok = (((prot & (KVME_PROT_READ | KVME_PROT_WRITE)) == (KVME_PROT_READ | KVME_PROT_WRITE)) &&
+                  !(prot & KVME_PROT_EXEC)) ? 1 : 0;
             break;
         }
     }
@@ -733,8 +744,23 @@ static int fgng_write_core_img(void) {
     return 0;
 }
 
-/* Safely unhook flip/apply/pad slots if core load fails so game stays clean. */
+/* Ask stub.c to release s.region (stop=1), wait briefly for NG_ST_STOPPED, then
+ * safely unhook flip/apply/pad slots so the game stays clean with zero leaked RAM. */
 static void fgng_unhook_core_hooks(uint32_t pid) {
+    if (g_fgng.shared_at && !fgng_proc_gone(pid)) {
+        uint32_t stop_req = 1u;
+        int w;
+        if (fgng_wr_rw(pid, g_fgng.shared_at + offsetof(struct ng_shared, stop),
+                       &stop_req, sizeof(stop_req)) == 0) {
+            for (w = 0; w < 15 && !fgng_proc_gone(pid); w++) {
+                uint32_t st = 0u;
+                if (proc_read(pid, g_fgng.shared_at + offsetof(struct ng_shared, state),
+                              (uint8_t *)&st, sizeof(st)) == 0 && st == NG_ST_STOPPED)
+                    break;
+                usleep(20000);
+            }
+        }
+    }
     if (!g_fgng.flip_slot_va && !g_fgng.apply_hooked && !g_fgng.pad_hooked)
         return;
     if (!fgng_hold(pid))
@@ -1395,11 +1421,16 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
                 fgng_fail("FGNG core region sanity check failed");
                 return;
             }
-            if (!fgng_vma_check_prot(pid, s.region, g_fgng.region_bytes,
-                                     (uint32_t)(KVME_PROT_READ | KVME_PROT_WRITE))) {
-                fgng_unhook_core_hooks(pid);
-                fgng_fail("FGNG core VMA is not RW (0x3); refusing kernel_mprotect for safety");
-                return;
+            {
+                uint32_t vma_prot = 0u;
+                if (!fgng_vma_check_rw(pid, s.region, g_fgng.region_bytes, &vma_prot)) {
+                    char msg[96];
+                    snprintf(msg, sizeof(msg),
+                             "FGNG core VMA not RW (prot=0x%x); refusing kernel_mprotect", vma_prot);
+                    fgng_unhook_core_hooks(pid);
+                    fgng_fail(msg);
+                    return;
+                }
             }
             if (!fgng_hold(pid)) {
                 if (++g_fgng.mprotect_hold_fails >= 3) {
