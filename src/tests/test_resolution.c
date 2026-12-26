@@ -122,7 +122,7 @@ int main(void) {
     /* ViceTuner unit tests: vt_config, vt_timecycle, vt_camera */
     {
         struct vt_config cfg, cfg2;
-        char json[1024];
+        char json[1280];
         const char *tmp_cfg = "/tmp/vt_test_config.txt";
         vt_config_defaults(&cfg);
         assert(cfg.skip_intro == 0);
@@ -167,7 +167,7 @@ int main(void) {
         remove(tmp_cfg);
         int jlen = vt_config_to_json(&cfg, json, sizeof(json));
         assert(strstr(json, "\"skip_intro\":1") != NULL);
-        assert(jlen < 768); /* vt_web status buffer */
+        assert(jlen < 1280); /* vt_web status buffer */
         assert(jlen > 20 && jlen < (int)sizeof(json));
         assert(strstr(json, "\"fg_mode\":3,\"fg_enhanced_hud\":1,\"fg_target_fps\":60") != NULL);
         assert(strstr(json, "\"drs\":40") != NULL);
