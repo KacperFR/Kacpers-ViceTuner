@@ -58,7 +58,7 @@ extern int vt_bridge_pause120_active(void);
 static inline int vt_bridge_pause120_active(void) { return 0; }
 #endif
 
-#define TOOL_VERSION "2.7.2"
+#define TOOL_VERSION "2.7.3"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -1424,7 +1424,15 @@ static void sync_from_vt_config(const struct vt_config *c) {
     g_cfg = *c;
     if (g_cfg.fg && g_cfg.fgng)
         g_cfg.fg = 0u; /* strictly only 1 frame gen at once */
-    if (!g_xom_mode && g_cfg.fg == 1u && g_cfg.refresh_hz == REFRESH_HZ_60 &&
+    if (!g_xom_mode && g_cfg.fgng == 1u) {
+        if ((g_cfg.fgng_mode == 0u ||
+             ((g_cfg.fgng_mode == 1u || g_cfg.fgng_mode == 2u) && g_cfg.refresh_hz == REFRESH_HZ_60)) &&
+            g_cfg.fps > 30u) {
+            logmsg("INFO", "fgng=1 (30->60): clamping base fps %u -> 30 for clean 30->60 pacing",
+                   g_cfg.fps);
+            g_cfg.fps = 30u;
+        }
+    } else if (!g_xom_mode && g_cfg.fg == 1u && g_cfg.refresh_hz == REFRESH_HZ_60 &&
         g_cfg.fps > 30u && g_cfg.fg_target_fps == 0u) {
         logmsg("INFO", "fg=1 with refresh_hz=60: clamping base fps %u -> 30 for 30->60 FrameGen",
                g_cfg.fps);
@@ -2138,8 +2146,15 @@ int main(void) {
                         ft.game_fps, ft.gen_fps, ft.shown_fps, ft.added_per_frame,
                         ft.hdr_on, ft.ui_masks_on, ft.al_state, ft.upscaler_calls,
                         ft.warp_frames, ft.fsr3_frames, ft.fail_code, ft.status_msg);
-                    if (hz_chg)
+                    if (hz_chg) {
                         vt_bridge_set_compat(hz_val, 0, NULL);
+                        if (hz_val == 0 && g_cfg.fgng && g_cfg.fgng_mode != 3u && g_cfg.fps > 30u) {
+                            logmsg("INFO", "fgng: display is 60 Hz; clamping live base fps %u -> 30 for 30->60 pacing",
+                                   g_cfg.fps);
+                            g_cfg.fps = 30u;
+                            update_live_globals(patched_pid, g_active_base);
+                        }
+                    }
                 }
 #else
                 usleep(IDLE_POLL_USEC);

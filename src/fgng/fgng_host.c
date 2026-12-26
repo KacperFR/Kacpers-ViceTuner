@@ -98,6 +98,8 @@ static struct {
     unsigned long last_poll_ms;
     unsigned long last_ui_quick_ms;
     unsigned long last_stats_ms;
+    unsigned long last_telem_log_ms;
+    uint32_t  last_logged_copy;
     uint32_t  stats_seq;
     struct ng_cfg cfg_sent;
     struct fgng_telemetry telem;
@@ -1285,19 +1287,37 @@ static int fgng_attach_core(uint32_t pid, uint64_t base, const struct vt_config 
     return 1;
 }
 
-static void fgng_try_upscaler_failover(uint32_t pid, uint64_t base) {
+/* Re-check the game's live upscaler_active pointer (PS5 Pro only) and switch
+ * applystub ONLY if the game itself actually activated the other upscaler.
+ * Base PS5 (is_pro == 0) has no PSSR hardware and must NEVER leave TAA2U. */
+static void fgng_check_upscaler_switch(uint32_t pid, uint64_t base) {
     const struct vt_build_profile *prof = vt_profile_get();
-    uint64_t new_slot, new_orig, cur = 0ull;
-    int new_is_pssr = !g_fgng.apply_is_pssr;
+    uint64_t obj = 0ull, tbl = 0ull, slot13 = 0ull, cur = 0ull;
+    uint64_t new_slot = 0ull, new_orig = 0ull;
+    int new_is_pssr = -1;
     struct ng_apply app;
 
-    g_fgng.apply_failover_tried = 1;
-    new_slot = base + (new_is_pssr ? prof->pssr_exec_vtable_rva : prof->taa2u_exec_vtable_rva);
-    new_orig = base + (new_is_pssr ? prof->pssr_exec_rva : prof->taa2u_exec_rva);
-    if (!new_slot || !new_orig ||
-        proc_read(pid, new_slot, (uint8_t *)&cur, 8u) != 0 || cur != new_orig)
+    if (!g_fgng.is_pro || !prof->fgng_upscaler_active_rva)
         return;
+    if (proc_read(pid, base + prof->fgng_upscaler_active_rva, (uint8_t *)&obj, 8u) != 0 ||
+        obj <= base || proc_read(pid, obj, (uint8_t *)&tbl, 8u) != 0 || tbl <= base)
+        return;
+    slot13 = tbl + 13ull * 8ull;
+    if (proc_read(pid, slot13, (uint8_t *)&cur, 8u) != 0)
+        return;
+    if (cur == base + prof->pssr_exec_rva && !g_fgng.apply_is_pssr) {
+        new_is_pssr = 1;
+        new_slot = slot13;
+        new_orig = base + prof->pssr_exec_rva;
+    } else if (cur == base + prof->taa2u_exec_rva && g_fgng.apply_is_pssr) {
+        new_is_pssr = 0;
+        new_slot = slot13;
+        new_orig = base + prof->taa2u_exec_rva;
+    } else {
+        return;
+    }
 
+    g_fgng.apply_failover_tried = 1;
     if (!fgng_hold(pid))
         return;
 
@@ -1318,7 +1338,7 @@ static void fgng_try_upscaler_failover(uint32_t pid, uint64_t base) {
             g_fgng.apply_is_pssr = new_is_pssr;
             g_fgng.apply_slot_va = new_slot;
             g_fgng.apply_orig    = new_orig;
-            logmsg("OK", "fgng: auto-switched upscaler hook to %s::Execute (0x%llx)",
+            logmsg("OK", "fgng: switched upscaler hook to live %s::Execute (0x%llx)",
                    new_is_pssr ? "PSSR" : "TAA2U", (unsigned long long)new_slot);
         }
     }
@@ -1631,17 +1651,26 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
             g_fgng.telem.ui_masks_on = u.on ? 1u : 0u;
         }
 
-        /* Check upscaler calls & auto-failover between PSSR and TAA2U */
+        /* Check upscaler calls & verify live upscaler on PS5 Pro (never switch Base PS5 to PSSR!) */
         if (g_fgng.apply_hooked) {
             struct ng_apply a;
             if (proc_read(pid, g_fgng.shared_at + NG_APPLY_OFFSET,
                           (uint8_t *)&a, (uint32_t)sizeof(a)) == 0) {
                 g_fgng.telem.upscaler_calls = (uint32_t)a.calls;
-                if (a.calls == 0ull && !g_fgng.apply_failover_tried &&
-                    s.flips > 180ull && (now - g_fgng.state_t0_ms) > 4000u) {
-                    fgng_try_upscaler_failover(pid, base);
-                }
+                if (a.calls == 0ull && !g_fgng.apply_failover_tried && g_fgng.is_pro)
+                    fgng_check_upscaler_switch(pid, base);
             }
+        }
+
+        /* Log FGNG live telemetry on copy-state transition and every 15 s while running */
+        if (s.copy != g_fgng.last_logged_copy ||
+            (now - g_fgng.last_telem_log_ms >= 15000u && s.copy == NG_COPY_SHOWING)) {
+            g_fgng.last_logged_copy = s.copy;
+            g_fgng.last_telem_log_ms = now;
+            logmsg("INFO", "fgng: live (copy=%u gen=%s mode=%u real=%u gen_fps=%u shown=%u warp=%u fsr3=%u apply_calls=%u ui_masks=%u hdr=%u)",
+                   s.copy, s.cfg.generator ? "FSR3" : "MOTION", g_fgng.telem.mode,
+                   s.fps[0], s.fps[1], s.fps[2], s.warp_frames, s.fsr3_generated,
+                   g_fgng.telem.upscaler_calls, g_fgng.telem.ui_masks_on, s.hdr_on);
         }
     }
 
