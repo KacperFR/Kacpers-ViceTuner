@@ -48,6 +48,8 @@ static struct {
     uint64_t base;
     uint64_t shared_at;
     uint64_t cave_va;
+    uint64_t reg_slot_va;
+    uint64_t reg_orig;
     uint64_t flip_slot_va;
     uint64_t flip_orig;
     uint64_t apply_slot_va;
@@ -371,7 +373,7 @@ static int fgng_write_core_img(void) {
 
 static const char *const k_kern_libs[]  = { "libkernel.sprx", "libkernel_sys.sprx", "libkernel_web.sprx", NULL };
 static const char *const k_video_libs[] = { "libSceVideoOut.sprx", NULL };
-static const char *const k_agc_libs[]   = { "libSceAgc.sprx", NULL };
+static const char *const k_agc_libs[]   = { "libSceAgc.sprx", "libSceAgc.prx", NULL };
 static const char *const k_pad_libs[]   = { "libScePad.sprx", NULL };
 
 int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
@@ -534,10 +536,16 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
     }
     g_fgng.image_sum = fgng_fnv1a(FGNG_NG_CORE_IMG, FGNG_NG_CORE_IMG_LEN);
 
-    /* Write launch block + stub bundle, verify readback, then commit RegisterBuffers2 GOT */
-    if (proc_write(pid, launch_at, (const uint8_t *)&l, (uint32_t)sizeof(l)) != 0) {
-        fgng_fail("Failed writing FGNG launch block");
-        return 0;
+    /* Write launch block + stub bundle, verify readback of BOTH, then commit RegisterBuffers2 GOT */
+    {
+        struct ng_launch l_rb;
+        memset(&l_rb, 0, sizeof(l_rb));
+        if (proc_write(pid, launch_at, (const uint8_t *)&l, (uint32_t)sizeof(l)) != 0 ||
+            proc_read(pid, launch_at, (uint8_t *)&l_rb, (uint32_t)sizeof(l_rb)) != 0 ||
+            memcmp(&l_rb, &l, sizeof(l)) != 0) {
+            fgng_fail("Failed writing/verifying FGNG launch block");
+            return 0;
+        }
     }
     if (proc_write(pid, cave_va, bundle, (uint32_t)sizeof(bundle)) != 0 ||
         proc_read(pid, cave_va, cur_bundle, (uint32_t)sizeof(cur_bundle)) != 0 ||
@@ -551,13 +559,15 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
     }
 
     g_fgng.cave_va = cave_va;
+    g_fgng.reg_slot_va = base + prof->vo_reg_bufs2_got_rva;
+    g_fgng.reg_orig = fn_reg;
     g_fgng.state = FGNG_ST_WAIT_REG;
     g_fgng.telem.state = FGNG_ST_WAIT_REG;
     g_fgng.state_t0_ms = fgng_now_ms();
     fgng_set_msg("Launch hook armed; waiting for display buffers");
-    logmsg("OK", "fgng: launch armed (profile=%s, shared=0x%llx, cave=0x%llx, pool_cut=%d, hz_want=%u)",
+    logmsg("OK", "fgng: launch armed (profile=%s, shared=0x%llx, cave=0x%llx, pool_cut=%d, hz_want=%u, reg=0x%llx)",
            prof->name, (unsigned long long)shared_at, (unsigned long long)cave_va,
-           pool_cut_ok, l.hz_want);
+           pool_cut_ok, l.hz_want, (unsigned long long)fn_reg);
     return 1;
 }
 
@@ -676,9 +686,12 @@ static int fgng_attach_core(uint32_t pid, uint64_t base, const struct vt_config 
     s.fn_wait_vblank    = fgng_sym(pid, k_video_libs, "sceVideoOutWaitVblank", NULL);
 
     if (!s.fn_alloc_direct || !s.fn_map_direct || !s.fn_munmap || !s.fn_release_direct ||
-        !s.fn_open || !s.fn_read || !s.fn_close || !s.fn_cb_nop) {
+        !s.fn_open || !s.fn_read || !s.fn_close || !s.fn_cb_nop || !s.fn_wait_vblank) {
         kill((pid_t)pid, SIGCONT);
-        fgng_fail("Required PS5 symbols (libkernel / sceAgcCbNop) missing");
+        logmsg("WARN", "fgng: missing symbols alloc=%d map=%d mun=%d rel=%d open=%d read=%d close=%d nop=%d vbl=%d",
+               !!s.fn_alloc_direct, !!s.fn_map_direct, !!s.fn_munmap, !!s.fn_release_direct,
+               !!s.fn_open, !!s.fn_read, !!s.fn_close, !!s.fn_cb_nop, !!s.fn_wait_vblank);
+        fgng_fail("Required PS5 symbols (libkernel / libSceAgc / VideoOut) missing");
         return -1;
     }
 
@@ -846,6 +859,12 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
         if (proc_read(pid, g_fgng.shared_at + NG_LAUNCH_OFFSET,
                       (uint8_t *)&l, (uint32_t)sizeof(l)) != 0)
             return;
+        if (l.magic != NG_LAUNCH_MAGIC || l.fn_register == 0ull) {
+            if (g_fgng.reg_slot_va && g_fgng.reg_orig)
+                proc_write(pid, g_fgng.reg_slot_va, (const uint8_t *)&g_fgng.reg_orig, 8u);
+            fgng_fail("FGNG launch block overwritten before RegisterBuffers2; unhooked safely");
+            return;
+        }
         if (l.calls > 0u && (l.expanded || l.fallback)) {
             int hz = (ng_launch_120hz(&l) == 1) ? 1 : 0;
             g_fgng.hz120_granted = hz;

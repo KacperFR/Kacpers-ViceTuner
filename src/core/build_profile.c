@@ -231,10 +231,11 @@ static const struct vt_build_profile g_profiles[] = {
         .force120_status_rva = 0x0dba2c80u,
         .fg_rt_ctx_rva = 0x0dba2f80u,
         .lfc_rt_ctx_rva = 0x0dba3080u,
-        /* 4 KB zero-xref RW .bss page inside verified unused 0x0da24000..0x0da2c000
-         * (strictly below new_array_rva 0x0da2c000 and ViceTuner scratch 0x0dba2680) */
-        .fgng_shared_rva = 0x0da25000u,
-        .fgng_image_end_rva = 0x0e6e2000u,
+        /* 4 KB trailing slack page strictly past PH7 __bss_end (0x0e6e1da8) inside
+         * the 16 KB-aligned RW VMA ending at 0x0e6e4000 — immune to crt0 .bss zeroing
+         * and unreachable by any game variable (matches 01.002's 0x0e7c7000 design). */
+        .fgng_shared_rva = 0x0e6e3000u,
+        .fgng_image_end_rva = 0x0e6e4000u,
         .fgng_upscaler_active_rva = 0u,
         .fgng_taa2u_obj_rva = 0u,
 

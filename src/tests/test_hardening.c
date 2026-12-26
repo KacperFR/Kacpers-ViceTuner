@@ -1729,17 +1729,20 @@ static void test_fgng_integration_and_exclusion(void) {
                                       pstub, sizeof(pstub)) == 0);
     }
 
-    /* 5. Verify both 01.000-01.002 and 01.003.001 profiles have clean non-overlapping FGNG .bss pages */
+    /* 5. Verify both 01.000-01.002 and 01.003.001 profiles have clean trailing FGNG pages past __bss_end */
     for (size_t i = 0; i < vt_profile_count(); i++) {
         const struct vt_build_profile *p = vt_profile_by_index(i);
         assert(p->fgng_shared_rva != 0u);
         assert((p->fgng_shared_rva & 0xfffu) == 0u);
+        assert(p->fgng_shared_rva + 0x1000u <= p->fgng_image_end_rva);
         assert(p->fgng_shared_rva + 0x1000u <= p->vt_tc_shm_rva ||
                p->fgng_shared_rva >= p->lfc_rt_ctx_rva + 0x1000u);
         assert(p->fgng_shared_rva + 0x1000u <= p->new_array_rva ||
                p->fgng_shared_rva >= p->new_array_end_rva);
         assert(p->fg_pass2_end_rva - p->fg_rt_cave_min_rva >= FGNG_BUNDLE_SIZE);
     }
+    assert(vt_profile_by_index(1)->fgng_shared_rva == 0x0e6e3000u);
+    assert(vt_profile_by_index(1)->fgng_image_end_rva == 0x0e6e4000u);
 }
 
 int main(void) {

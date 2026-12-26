@@ -58,7 +58,7 @@ extern int vt_bridge_pause120_active(void);
 static inline int vt_bridge_pause120_active(void) { return 0; }
 #endif
 
-#define TOOL_VERSION "2.7.0"
+#define TOOL_VERSION "2.7.1"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -2104,10 +2104,10 @@ int main(void) {
             notify_raw("Kacpers ViceTuner v%s\nReady at %s", TOOL_VERSION, vt_url);
     }
 #endif
-    logmsg("INFO", "Kacpers ViceTuner v%s started (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, fg=%u, fg_cap=%u, fg_min=%u, ag=%u, hud=%u, sc=%u, pace=%u, lfc=%u)",
+    logmsg("INFO", "Kacpers ViceTuner v%s started (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, fg=%u, fgng=%u, fg_cap=%u, fg_min=%u, ag=%u, hud=%u, sc=%u, pace=%u, lfc=%u)",
            TOOL_VERSION, g_cfg.fps, g_cfg.res_pct, refresh_hz_str(g_cfg.refresh_hz), g_cfg.output_res, g_cfg.motion_blur,
            g_cfg.pro_highres, g_cfg.pro_rt_half, g_cfg.pro_taa2u, g_cfg.low_shadows, g_cfg.low_reflections,
-           g_cfg.low_volumetric, g_cfg.lod_scale, g_cfg.low_bvh, g_cfg.base_highres, g_cfg.fg, g_cfg.fg_target_fps,
+           g_cfg.low_volumetric, g_cfg.lod_scale, g_cfg.low_bvh, g_cfg.base_highres, g_cfg.fg, g_cfg.fgng, g_cfg.fg_target_fps,
            g_cfg.fg_min_fps, g_cfg.fg_anti_ghost, g_cfg.fg_hud_guard, g_cfg.fg_scene_cut, g_cfg.fg_pacing, g_cfg.lfc);
 #ifndef HOST_TEST
     logmsg("INFO", "console firmware %x.%02x", kernel_get_fw_version() >> 24,
@@ -2188,10 +2188,10 @@ int main(void) {
                 vt_bridge_reload_config();
                 sync_from_vt_config(vt_bridge_config());
 #endif
-                logmsg("INFO", "reloaded settings for new launch (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, fg=%u, lfc=%u)",
+                logmsg("INFO", "reloaded settings for new launch (fps=%u, res_pct=%u%%, hz=%s, out=%u, mb=%u, pro_hr=%u, pro_rt=%u, pro_taa=%u, shad=%u, refl=%u, vol=%u, lod=%u, bvh=%u, base_hr=%u, fg=%u, fgng=%u, lfc=%u)",
                        g_cfg.fps, g_cfg.res_pct, refresh_hz_str(g_cfg.refresh_hz), g_cfg.output_res, g_cfg.motion_blur,
                        g_cfg.pro_highres, g_cfg.pro_rt_half, g_cfg.pro_taa2u, g_cfg.low_shadows, g_cfg.low_reflections,
-                       g_cfg.low_volumetric, g_cfg.lod_scale, g_cfg.low_bvh, g_cfg.base_highres, g_cfg.fg, g_cfg.lfc);
+                       g_cfg.low_volumetric, g_cfg.lod_scale, g_cfg.low_bvh, g_cfg.base_highres, g_cfg.fg, g_cfg.fgng, g_cfg.lfc);
             }
             /* Always rebuild boot patches from latest g_cfg (covers Web UI edits before first launch) */
             build_patches(&patches);
