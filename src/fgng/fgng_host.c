@@ -1,5 +1,18 @@
-/* fgng_host.c -- Native host-side FGNG (Swordpdf/ps5-fgng v1.0.0) runtime manager
- * for Kacpers ViceTuner (supports GTA VI 01.000-01.002 and 01.003.001).
+/* fgng_host.c -- Kernel-hardened host-side FGNG (Swordpdf/ps5-fgng v1.0.0)
+ * runtime manager for Kacpers ViceTuner (GTA VI 01.000-01.002 and 01.003.001).
+ *
+ * Kernel safety invariants (ported from ps5-fgng crash1 forensics + COW fixes):
+ *   1. All RW .bss writes into shared_at use mdbg_copyin() FIRST (triggering
+ *      proper kernel COW allocation on untouched trailing pages like 0x0e6e3000
+ *      so DMAP can NEVER overwrite the kernel's global shared zero page).
+ *      Any DMAP fallback strictly requires PTW_PTE_RW == 1 (ptwalk_write_rw_only).
+ *   2. kernel_dynlib_* and kernel_mprotect() are NEVER called on a running game:
+ *      they run ONLY inside a verified all-threads SSTOP hold (fgng_hold) with
+ *      live ALLPROC verification (fgng_proc_held) against stale SDK proc_cache.
+ *   3. Before calling kernel_mprotect(), both sysctl(KERN_PROC_VMMAP) and
+ *      read-only kernel_get_vmem_protection() MUST confirm the exact range is
+ *      PROT_READ|PROT_WRITE (0x03). Any mismatch aborts safely with zero kernel
+ *      writes.
  *
  * SPDX-License-Identifier: GPL-3.0-or-later
  */
@@ -26,9 +39,14 @@
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
+#include <sys/types.h>
+#include <sys/user.h>
 #include <time.h>
 #include <unistd.h>
 #include <ps5/kernel.h>
+#include <ps5/mdbg.h>
+#include "ptwalk.h"
 #include "fgng_blobs.h"
 
 extern int64_t  sceKernelGetDirectMemorySize(void);
@@ -40,42 +58,47 @@ extern uint64_t sceKernelGetTscFrequency(void);
 #define FGNG_UI_MEM_PATH     "/data/ps5-fg-ng/state/uimask-ok.txt"
 #define FGNG_DISPLAY_BYTES   33423360u /* 3840 x 2176 x 4 */
 #define FGNG_STOCK_STEP_BITS 0x3d088889u /* 1.0f / 30.0f */
+#define FGNG_STOP_UNREAD     10
 
 /* Internal state for the active game session */
 static struct {
     enum fgng_host_state state;
-    uint32_t pid;
-    uint64_t base;
-    uint64_t shared_at;
-    uint64_t cave_va;
-    uint64_t reg_slot_va;
-    uint64_t reg_orig;
-    uint64_t flip_slot_va;
-    uint64_t flip_orig;
-    uint64_t apply_slot_va;
-    uint64_t apply_orig;
-    uint64_t pad_slot_va;
-    uint64_t pad_orig;
-    uint64_t image_sum;
-    uint64_t region_bytes;
-    int      is_pro;
-    int      apply_is_pssr;
-    int      apply_hooked;
-    int      apply_failover_tried;
-    int      pad_hooked;
-    int      ui_on;
-    int      hz120_granted;
-    int      hz120_notified;
-    int      cfg_dirty;
-    uint32_t active_mode;
-    uint32_t pending_mode;
-    int      mode_change_pending;
-    uint32_t mode_change_seq;
+    uint32_t  pid;
+    long long pid_start;
+    uint64_t  base;
+    uint64_t  shared_at;
+    uint64_t  cave_va;
+    uint64_t  reg_slot_va;
+    uint64_t  reg_orig;
+    uint64_t  flip_slot_va;
+    uint64_t  flip_orig;
+    uint64_t  apply_slot_va;
+    uint64_t  apply_orig;
+    uint64_t  pad_slot_va;
+    uint64_t  pad_orig;
+    uint64_t  image_sum;
+    uint64_t  region_bytes;
+    uint32_t  held_pid;
+    int       fenced;
+    int       is_pro;
+    int       apply_is_pssr;
+    int       apply_hooked;
+    int       apply_failover_tried;
+    int       pad_hooked;
+    int       ui_on;
+    int       hz120_granted;
+    int       hz120_notified;
+    int       cfg_dirty;
+    int       mprotect_hold_fails;
+    uint32_t  active_mode;
+    uint32_t  pending_mode;
+    int       mode_change_pending;
+    uint32_t  mode_change_seq;
     unsigned long state_t0_ms;
     unsigned long last_poll_ms;
     unsigned long last_ui_quick_ms;
     unsigned long last_stats_ms;
-    uint32_t stats_seq;
+    uint32_t  stats_seq;
     struct ng_cfg cfg_sent;
     struct fgng_telemetry telem;
 } g_fgng;
@@ -180,9 +203,24 @@ int fgng_build_stub_bundle(uint8_t bundle[FGNG_BUNDLE_SIZE], uint64_t shared_at,
     return 1;
 }
 
+int fgng_region_ok(uint64_t at, uint64_t bytes, uint64_t want, uint64_t align,
+                   uint64_t img_lo, uint64_t img_hi,
+                   uint64_t blk_lo, uint64_t blk_hi) {
+    if (!at || !bytes || bytes != want || !align || (align & (align - 1ull)) != 0ull)
+        return 0;
+    if ((at & (align - 1ull)) != 0ull || at + bytes < at)
+        return 0;
+    if (!(at + bytes <= img_lo || at >= img_hi))
+        return 0;
+    if (!(at + bytes <= blk_lo || at >= blk_hi))
+        return 0;
+    return 1;
+}
+
 void fgng_host_reset_session(void) {
     memset(&g_fgng, 0, sizeof(g_fgng));
     g_fgng.state = FGNG_ST_IDLE;
+    g_fgng.pid_start = -1;
     ng_ui_reset();
 }
 
@@ -257,15 +295,303 @@ static void fgng_set_msg(const char *msg) {
 }
 
 static void fgng_fail(const char *msg) {
+    g_fgng.held_pid = 0;
     g_fgng.state = FGNG_ST_ERROR;
     g_fgng.telem.state = FGNG_ST_ERROR;
     fgng_set_msg(msg);
     logmsg("WARN", "fgng: %s", msg);
 }
 
+/* ---- Hardened process state, ALLPROC verification & all-thread SSTOP hold ---- */
+
+static long long fgng_proc_start_stop(uint32_t pid, int *closing, int *is_stopped, int *is_traced) {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid };
+    static unsigned char buf[8192];
+    size_t len = sizeof(buf);
+    const struct kinfo_proc *ki;
+
+    if (closing) *closing = 1;
+    if (is_stopped) *is_stopped = 0;
+    if (is_traced) *is_traced = 0;
+    if ((int32_t)pid <= 0)
+        return -1;
+    if (sysctl(mib, 4, buf, &len, NULL, 0) != 0 || len < sizeof(struct kinfo_proc))
+        return -1;
+    ki = (const struct kinfo_proc *)buf;
+    if ((uint32_t)ki->ki_pid != pid)
+        return -1;
+    if (closing)
+        *closing = (ki->ki_stat == SZOMB || (ki->ki_flag & P_WEXIT) != 0) ? 1 : 0;
+    if (is_stopped)
+        *is_stopped = (ki->ki_stat == SSTOP) ? 1 : 0;
+    if (is_traced)
+        *is_traced = ((ki->ki_flag & P_TRACED) != 0) ? 1 : 0;
+    return (long long)ki->ki_start.tv_sec * 1000000ll + (long long)ki->ki_start.tv_usec;
+}
+
+static int fgng_proc_gone(uint32_t pid) {
+    int closing = 1;
+    long long st = fgng_proc_start_stop(pid, &closing, NULL, NULL);
+    if (st < 0 || closing)
+        return 1;
+    if (g_fgng.pid == pid && g_fgng.pid_start >= 0 && st != g_fgng.pid_start)
+        return 1;
+    return 0;
+}
+
+/* Verify kernel_get_proc(pid) matches the live KERNEL_ADDRESS_ALLPROC list
+ * (protects against stale 100-slot proc_cache entries after PID reuse). */
+static int fgng_proc_check(uint32_t pid, int require_held) {
+    static uint32_t ok_pid = 0;
+    static long long ok_start = -1;
+    static intptr_t ok_proc = 0;
+    static uint32_t bad_pid = 0;
+    static long long bad_start = -1;
+    int closing = 1, is_stopped = 0;
+    long long start = fgng_proc_start_stop(pid, &closing, &is_stopped, NULL);
+    intptr_t cached, p = 0, found = 0;
+    int i;
+
+    if (start < 0 || closing)
+        return 0;
+    if (pid == bad_pid && start == bad_start)
+        return 0;
+    if (g_fgng.pid == pid && g_fgng.pid_start >= 0 && start != g_fgng.pid_start)
+        return 0;
+    if (require_held && (pid != g_fgng.held_pid || !is_stopped))
+        return 0;
+
+    cached = kernel_get_proc((pid_t)pid);
+    if (!cached)
+        return 0;
+    if (pid == ok_pid && start == ok_start && cached == ok_proc)
+        return 1;
+
+    if (kernel_copyout(KERNEL_ADDRESS_ALLPROC, &p, sizeof(p)) != 0)
+        return 0;
+    for (i = 0; p && !found && i < 4096; i++) {
+        int32_t at_pid = 0;
+        if (kernel_copyout(p + KERNEL_OFFSET_PROC_P_PID, &at_pid, sizeof(at_pid)) != 0)
+            break;
+        if ((uint32_t)at_pid == pid)
+            found = p;
+        else if (kernel_copyout(p, &p, sizeof(p)) != 0)
+            break;
+    }
+    if (found && found == cached) {
+        ok_pid = pid;
+        ok_start = start;
+        ok_proc = cached;
+        return 1;
+    }
+    if (found && found != cached) {
+        bad_pid = pid;
+        bad_start = start;
+        logmsg("WARN", "fgng: stale SDK kernel_get_proc cache for pid %u (cached=0x%llx real=0x%llx); refusing kernel op",
+               pid, (unsigned long long)cached, (unsigned long long)found);
+    }
+    return 0;
+}
+
+static int fgng_proc_ok(uint32_t pid) {
+    return fgng_proc_check(pid, 0);
+}
+
+static int fgng_proc_held(uint32_t pid) {
+    return fgng_proc_check(pid, 1);
+}
+
+/* Check all threads of pid via KERN_PROC_PID | KERN_PROC_INC_THREAD:
+ *  1 = every thread SSTOP (none in uninterruptible sleep)
+ *  2 = every thread SSTOP or sleeping in uninterruptible kernel wait
+ *  0 = at least one thread still running
+ * -1 = thread records unreadable */
+static int fgng_threads_held(uint32_t pid) {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID | KERN_PROC_INC_THREAD, (int)pid };
+    size_t len = 0;
+    uint8_t *buf, *p;
+    int held = 1, deep = 0;
+
+    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || len < sizeof(struct kinfo_proc))
+        return -1;
+    len += len / 4u + 1024u;
+    buf = (uint8_t *)malloc(len);
+    if (!buf || sysctl(mib, 4, buf, &len, NULL, 0) != 0 || len < sizeof(struct kinfo_proc)) {
+        free(buf);
+        return -1;
+    }
+    for (p = buf; held && p + sizeof(struct kinfo_proc) <= buf + len;) {
+        const struct kinfo_proc *ki = (const struct kinfo_proc *)p;
+        if (ki->ki_structsize < (int)sizeof(struct kinfo_proc) || (uint32_t)ki->ki_pid != pid) {
+            held = -1;
+            break;
+        }
+        if (ki->ki_stat != SSTOP) {
+            held = 0;
+        } else if ((ki->ki_kiflag & KI_LOCKBLOCK) ||
+                   (ki->ki_wmesg[0] && (!(ki->ki_tdflags & TDF_SINTR) || (ki->ki_tdflags & TDF_SBDRY)))) {
+            deep++;
+        }
+        p += (size_t)ki->ki_structsize;
+    }
+    free(buf);
+    return (held == 1 && deep > 0) ? 2 : held;
+}
+
+static void fgng_resume(uint32_t pid) {
+    int i;
+    if (g_fgng.held_pid == pid)
+        g_fgng.held_pid = 0;
+    for (i = 0; i < 10; i++) {
+        int closing = 1, is_stopped = 0;
+        kill((pid_t)pid, SIGCONT);
+        usleep(4000);
+        if (fgng_proc_start_stop(pid, &closing, &is_stopped, NULL) < 0 || closing || !is_stopped)
+            break;
+    }
+}
+
+/* Stop pid (or verify an already-sent SIGSTOP when already_signaled=1) and
+ * wait up to 500 ms until every thread reaches SSTOP. Refuses P_TRACED / dying
+ * processes. Returns 1 if held safely, 0 if not (game left resumed unless
+ * already_signaled). */
+static int fgng_hold_ex(uint32_t pid, int already_signaled) {
+    static int s_no_thread_records = 0;
+    int closing = 1, is_stopped = 0, is_traced = 0;
+    long long st0 = fgng_proc_start_stop(pid, &closing, &is_stopped, &is_traced);
+    unsigned long t0;
+    int tries = 0, unread = 0, last = 0;
+
+    if (st0 < 0 || closing || is_traced)
+        return 0;
+    if (g_fgng.pid == pid && g_fgng.pid_start >= 0 && st0 != g_fgng.pid_start)
+        return 0;
+
+    if (!already_signaled) {
+        if (kill((pid_t)pid, SIGSTOP) != 0)
+            return 0;
+    }
+
+    t0 = fgng_now_ms();
+    while (fgng_now_ms() - t0 < 500u) {
+        int cl = 1, stp = 0;
+        long long st = fgng_proc_start_stop(pid, &cl, &stp, NULL);
+        if (st < 0 || cl || st != st0) {
+            if (!already_signaled)
+                fgng_resume(pid);
+            return 0;
+        }
+        if (stp && s_no_thread_records) {
+            g_fgng.held_pid = pid;
+            return 1;
+        }
+        if (stp) {
+            int th = fgng_threads_held(pid);
+            last = th;
+            tries++;
+            if (th == -1)
+                unread++;
+            if (th == 1) {
+                g_fgng.held_pid = pid;
+                return 1;
+            }
+            if (th == -1 && unread == tries && tries >= FGNG_STOP_UNREAD) {
+                s_no_thread_records = 1;
+                g_fgng.held_pid = pid;
+                return 1;
+            }
+        } else {
+            last = 0;
+        }
+        usleep(2000);
+    }
+
+    if (last == 2 || (last == -1 && tries > 0 && unread == tries)) {
+        if (last == -1)
+            s_no_thread_records = 1;
+        g_fgng.held_pid = pid;
+        return 1;
+    }
+
+    if (!already_signaled)
+        fgng_resume(pid);
+    return 0;
+}
+
+static int fgng_hold(uint32_t pid) {
+    return fgng_hold_ex(pid, 0);
+}
+
+/* ---- Zero-page / COW-safe RW .bss writes & fenced access ---- */
+
+static int fgng_fence_ok(uint32_t pid) {
+    uint64_t magic = 0ull;
+    if (!g_fgng.fenced || !g_fgng.shared_at)
+        return 1;
+    if (proc_read(pid, g_fgng.shared_at + NG_LAUNCH_OFFSET, (uint8_t *)&magic, 8u) != 0)
+        return 0;
+    return (magic == NG_LAUNCH_MAGIC) ? 1 : 0;
+}
+
+/* Write to RW .bss (shared_at): ALWAYS tries mdbg_copyin() FIRST so the kernel
+ * properly triggers Copy-on-Write on untouched demand-zero pages (never touching
+ * the global shared zero page!), then verifies readback with inverted sentinel.
+ * Falls back to ptwalk_write_rw_only() (STRICTLY requiring PTE_RW == 1) ONLY
+ * if mdbg_copyin() itself returns an error. */
+static int fgng_wr_rw(uint32_t pid, uint64_t at, const void *buf, size_t n) {
+    const uint8_t *src = (const uint8_t *)buf;
+    uint8_t back[0x1000];
+
+    if (!buf || n == 0u)
+        return 0;
+    if (fgng_proc_gone(pid) || !fgng_proc_ok(pid) || !fgng_fence_ok(pid))
+        return -1;
+
+    while (n > 0u) {
+        size_t k = 0x1000u - (size_t)(at & 0xfffu);
+        size_t i;
+        int ok = 0;
+        if (k > n)
+            k = n;
+
+        /* 1. Safe kernel COW write via mdbg_copyin() + inverted-sentinel readback */
+        if (mdbg_copyin((pid_t)pid, src, (intptr_t)at, k) == 0) {
+            for (i = 0; i < k; i++)
+                back[i] = (uint8_t)~src[i];
+            if (mdbg_copyout((pid_t)pid, (intptr_t)at, back, k) == 0 &&
+                memcmp(back, src, k) == 0) {
+                ok = 1;
+            }
+        }
+
+        /* 2. Fallback ONLY if mdbg_copyin failed AND hardware PTE already has RW=1 */
+        if (!ok) {
+            if (!fgng_proc_gone(pid) && fgng_proc_ok(pid) && fgng_fence_ok(pid) &&
+                ptwalk_write_rw_only(pid, at, src, k) == PTWALK_OK) {
+                for (i = 0; i < k; i++)
+                    back[i] = (uint8_t)~src[i];
+                if (mdbg_copyout((pid_t)pid, (intptr_t)at, back, k) == 0 &&
+                    memcmp(back, src, k) == 0) {
+                    ok = 1;
+                }
+            }
+        }
+
+        if (!ok)
+            return -1;
+
+        at += k;
+        src += k;
+        n -= k;
+    }
+    return 0;
+}
+
 /* Adapters for uiscan.c (uses pid_t & size_t) */
 static int fgng_ui_rd(pid_t pid, uint64_t at, void *buf, size_t n) {
     uint8_t *dst = (uint8_t *)buf;
+    if (fgng_proc_gone((uint32_t)pid))
+        return -1;
     while (n > 0u) {
         uint32_t chunk = (n > 0x10000u) ? 0x10000u : (uint32_t)n;
         if (proc_read((uint32_t)pid, at, dst, chunk) != 0)
@@ -278,20 +604,47 @@ static int fgng_ui_rd(pid_t pid, uint64_t at, void *buf, size_t n) {
 }
 
 static int fgng_ui_wr(pid_t pid, uint64_t at, const void *buf, size_t n) {
-    const uint8_t *src = (const uint8_t *)buf;
-    while (n > 0u) {
-        uint32_t chunk = (n > 0x10000u) ? 0x10000u : (uint32_t)n;
-        if (proc_write((uint32_t)pid, at, src, chunk) != 0)
-            return -1;
-        at += chunk;
-        src += chunk;
-        n -= chunk;
-    }
-    return 0;
+    return fgng_wr_rw((uint32_t)pid, at, buf, n);
 }
 
-static int fgng_hook_slot64(uint32_t pid, uint64_t slot_va, uint64_t orig_fn, uint64_t hook_va) {
+/* Verify VMA covering [lo .. lo + len) has exact protection want_prot via sysctl. */
+static int fgng_vma_check_prot(uint32_t pid, uint64_t lo, uint64_t len, uint32_t want_prot) {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_VMMAP, (int)pid };
+    size_t vm_sz = 0;
+    uint8_t *vm_buf, *ptr;
+    uint64_t hi = lo + len;
+    int ok = 0;
+
+    if (!lo || !len || hi < lo)
+        return 0;
+    if (sysctl(mib, 4, NULL, &vm_sz, NULL, 0) != 0 || vm_sz == 0u)
+        return 0;
+    vm_sz += vm_sz / 4u + 4096u;
+    vm_buf = (uint8_t *)malloc(vm_sz);
+    if (!vm_buf)
+        return 0;
+    if (sysctl(mib, 4, vm_buf, &vm_sz, NULL, 0) != 0) {
+        free(vm_buf);
+        return 0;
+    }
+    for (ptr = vm_buf; ptr + offsetof(struct kinfo_vmentry, kve_path) <= vm_buf + vm_sz;) {
+        struct kinfo_vmentry *kv = (struct kinfo_vmentry *)ptr;
+        if (kv->kve_structsize <= 0 || ptr + (size_t)kv->kve_structsize > vm_buf + vm_sz)
+            break;
+        ptr += (size_t)kv->kve_structsize;
+        if (lo >= kv->kve_start && hi <= kv->kve_end) {
+            ok = ((uint32_t)kv->kve_protection == want_prot) ? 1 : 0;
+            break;
+        }
+    }
+    free(vm_buf);
+    return ok;
+}
+
+static int fgng_hook_slot64_held(uint32_t pid, uint64_t slot_va, uint64_t orig_fn, uint64_t hook_va) {
     uint64_t rb = 0ull;
+    if (!fgng_proc_held(pid))
+        return 0;
     if (proc_write(pid, slot_va, (const uint8_t *)&hook_va, 8u) == 0 &&
         proc_read(pid, slot_va, (uint8_t *)&rb, 8u) == 0 && rb == hook_va)
         return 1;
@@ -299,16 +652,21 @@ static int fgng_hook_slot64(uint32_t pid, uint64_t slot_va, uint64_t orig_fn, ui
     return 0;
 }
 
-static uint64_t fgng_sym(uint32_t pid, const char *const *libs, const char *name, const char *nid) {
+/* Symbol lookup — STRICTLY called ONLY while game is held stopped (fgng_proc_held). */
+static uint64_t fgng_sym_held(uint32_t pid, const char *const *libs, const char *name, const char *nid) {
     int i;
     for (i = 0; libs[i] != NULL; i++) {
         uint32_t h = 0u;
         intptr_t at = 0;
+        if (!fgng_proc_held(pid))
+            return 0ull;
         if (kernel_dynlib_handle((pid_t)pid, libs[i], &h) != 0 || h == 0u)
             continue;
+        if (!fgng_proc_held(pid))
+            return 0ull;
         if (name)
             at = kernel_dynlib_dlsym((pid_t)pid, h, name);
-        if (!at && nid)
+        if (!at && nid && fgng_proc_held(pid))
             at = kernel_dynlib_resolve((pid_t)pid, h, nid);
         if (at)
             return (uint64_t)at;
@@ -354,7 +712,9 @@ static int fgng_write_core_img(void) {
     size_t wrote;
 
     mkdir(FGNG_DATA_DIR, 0777);
+    chmod(FGNG_DATA_DIR, 0777);
     mkdir(FGNG_DATA_DIR "/state", 0777);
+    chmod(FGNG_DATA_DIR "/state", 0777);
     snprintf(tmp, sizeof(tmp), "%s.tmp", FGNG_CORE_IMG_PATH);
     f = fopen(tmp, "wb");
     if (!f)
@@ -364,11 +724,33 @@ static int fgng_write_core_img(void) {
         unlink(tmp);
         return -1;
     }
+    chmod(tmp, 0666);
     if (rename(tmp, FGNG_CORE_IMG_PATH) != 0) {
         unlink(tmp);
         return -1;
     }
+    chmod(FGNG_CORE_IMG_PATH, 0666);
     return 0;
+}
+
+/* Safely unhook flip/apply/pad slots if core load fails so game stays clean. */
+static void fgng_unhook_core_hooks(uint32_t pid) {
+    if (!g_fgng.flip_slot_va && !g_fgng.apply_hooked && !g_fgng.pad_hooked)
+        return;
+    if (!fgng_hold(pid))
+        return;
+    if (fgng_proc_held(pid)) {
+        if (g_fgng.flip_slot_va && g_fgng.flip_orig)
+            proc_write(pid, g_fgng.flip_slot_va, (const uint8_t *)&g_fgng.flip_orig, 8u);
+        if (g_fgng.apply_hooked && g_fgng.apply_slot_va && g_fgng.apply_orig)
+            proc_write(pid, g_fgng.apply_slot_va, (const uint8_t *)&g_fgng.apply_orig, 8u);
+        if (g_fgng.pad_hooked && g_fgng.pad_slot_va && g_fgng.pad_orig)
+            proc_write(pid, g_fgng.pad_slot_va, (const uint8_t *)&g_fgng.pad_orig, 8u);
+    }
+    fgng_resume(pid);
+    g_fgng.flip_slot_va = 0ull;
+    g_fgng.apply_hooked = 0;
+    g_fgng.pad_hooked   = 0;
 }
 
 static const char *const k_kern_libs[]  = { "libkernel.sprx", "libkernel_sys.sprx", "libkernel_web.sprx", NULL };
@@ -382,9 +764,9 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
     uint8_t bundle[FGNG_BUNDLE_SIZE];
     uint8_t cur_bundle[FGNG_BUNDLE_SIZE];
     struct ng_launch l;
-    uint64_t shared_at, launch_at, cave_va = 0ull, cur_reg = 0ull, fn_reg = 0ull;
+    uint64_t shared_at, launch_at, img_end, cave_va = 0ull, cur_reg = 0ull, fn_reg = 0ull;
     unsigned tries;
-    int unfreezed = 0;
+    int closing = 1;
 
     fgng_host_reset_session();
     if (already) *already = 0;
@@ -396,7 +778,13 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
 
     shared_at = base + prof->fgng_shared_rva;
     launch_at = shared_at + NG_LAUNCH_OFFSET;
+    img_end   = base + (prof->fgng_image_end_rva ? prof->fgng_image_end_rva : 0x0f000000ull);
     g_fgng.pid = pid;
+    g_fgng.pid_start = fgng_proc_start_stop(pid, &closing, NULL, NULL);
+    if (g_fgng.pid_start < 0 || closing) {
+        fgng_fail("Game process exited before FGNG launch hook");
+        return 0;
+    }
     g_fgng.base = base;
     g_fgng.shared_at = shared_at;
     g_fgng.is_pro = is_pro ? 1 : 0;
@@ -404,37 +792,49 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
     g_fgng.telem.generator = cfg ? cfg->fgng_generator : 0u;
     g_fgng.telem.mode = g_fgng.active_mode;
 
-    /* Wait for libSceVideoOut.sprx + libkernel.sprx and RegisterBuffers2 GOT relocation */
+    /* Wait for RegisterBuffers2 GOT slot to hold an external library address using
+     * ONLY safe mdbg_copyout() (ZERO kernel_dynlib_* calls on a running game!). */
     for (tries = 0u; tries < FORCE120_SYM_TRIES; tries++) {
-        fn_reg = fgng_sym(pid, k_video_libs, "sceVideoOutRegisterBuffers2", NULL);
-        if (fn_reg &&
-            proc_read(pid, base + prof->vo_reg_bufs2_got_rva, (uint8_t *)&cur_reg, 8u) == 0 &&
+        if (proc_read(pid, base + prof->vo_reg_bufs2_got_rva, (uint8_t *)&cur_reg, 8u) == 0 &&
             cur_reg != 0ull) {
-            /* Fast-path re-attach check */
             struct ng_launch existing;
             if (proc_read(pid, launch_at, (uint8_t *)&existing, (uint32_t)sizeof(existing)) == 0 &&
                 existing.magic == NG_LAUNCH_MAGIC) {
                 break;
             }
-            if (cur_reg == fn_reg)
+            if (cur_reg < base || cur_reg >= img_end)
                 break;
         }
         if (*frozen) {
-            kill((pid_t)pid, SIGCONT);
+            fgng_resume(pid);
             *frozen = 0;
-            unfreezed = 1;
         }
-        if (kill((pid_t)pid, 0) != 0)
+        if (fgng_proc_gone(pid))
             return 0;
         usleep(FORCE120_SYM_USEC);
     }
 
-    if (!fn_reg) {
-        fgng_fail("libSceVideoOut symbols not ready");
+    if (!cur_reg) {
+        fgng_fail("RegisterBuffers2 GOT slot not linked in time");
         return 0;
     }
-    if (unfreezed && kill((pid_t)pid, SIGSTOP) == 0)
-        *frozen = 1;
+
+    /* Ensure the game is truly held in all-thread SSTOP before ANY kernel_dynlib_*
+     * or cave/GOT write. */
+    if (!fgng_hold_ex(pid, *frozen ? 1 : 0)) {
+        if (*frozen) {
+            fgng_resume(pid);
+            *frozen = 0;
+        }
+        fgng_fail("Could not hold game stopped safely for FGNG launch hook");
+        return 0;
+    }
+    *frozen = 1;
+
+    if (!fgng_proc_held(pid)) {
+        fgng_fail("Stale/invalid kernel proc record; aborting FGNG safely");
+        return 0;
+    }
 
     /* Check for existing FGNG session (ViceTuner restarted while game stayed open) */
     {
@@ -444,6 +844,7 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
             existing.magic == NG_LAUNCH_MAGIC) {
             if (proc_read(pid, base + prof->vo_reg_bufs2_got_rva, (uint8_t *)&cur_reg, 8u) == 0)
                 g_fgng.cave_va = cur_reg - FGNG_OFF_REGSTUB;
+            g_fgng.fenced = 1;
             g_fgng.hz120_granted = (ng_launch_120hz(&existing) == 1) ? 1 : 0;
             g_fgng.telem.hz120_granted = (uint32_t)g_fgng.hz120_granted;
             if (already) *already = 1;
@@ -452,12 +853,14 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
                 g_fgng.state = FGNG_ST_RUNNING;
                 g_fgng.telem.state = FGNG_ST_RUNNING;
                 g_fgng.ui_on = 1;
+                g_fgng.held_pid = 0;
                 fgng_set_msg("Re-attached to active FGNG core");
                 logmsg("OK", "fgng: re-attached to running FGNG session (base=0x%llx)",
                        (unsigned long long)shared_at);
                 return 1;
             }
             if (existing.expanded) {
+                g_fgng.held_pid = 0;
                 g_fgng.state = FGNG_ST_WAIT_FLIP;
                 g_fgng.telem.state = FGNG_ST_WAIT_FLIP;
                 g_fgng.state_t0_ms = fgng_now_ms();
@@ -468,13 +871,19 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
         }
     }
 
+    /* Resolve RegisterBuffers2 + direct-memory symbols STRICTLY inside SSTOP hold */
+    fn_reg = fgng_sym_held(pid, k_video_libs, "sceVideoOutRegisterBuffers2", NULL);
+    if (!fn_reg) {
+        fgng_fail("libSceVideoOut RegisterBuffers2 symbol not found");
+        return 0;
+    }
     if (proc_read(pid, base + prof->vo_reg_bufs2_got_rva, (uint8_t *)&cur_reg, 8u) != 0 ||
         cur_reg != fn_reg) {
         fgng_fail("RegisterBuffers2 GOT already hooked or mismatch");
         return 0;
     }
 
-    /* Check 4 KB spare page is clean zeroed memory before writing */
+    /* Check 4 KB trailing spare page is clean zeroed RW memory before writing */
     {
         uint8_t spare[0x1000];
         uint32_t i;
@@ -484,7 +893,7 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
         }
         for (i = 0u; i < sizeof(spare); i++) {
             if (spare[i] != 0u) {
-                fgng_fail("FGNG spare .bss page already occupied (another mod active)");
+                fgng_fail("FGNG spare page already occupied (another mod active)");
                 return 0;
             }
         }
@@ -506,16 +915,16 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
         return 0;
     }
 
-    /* Resolve direct memory + VideoOut output symbols for regstub */
+    /* Resolve direct memory + VideoOut output symbols for regstub (under SSTOP hold) */
     memset(&l, 0, sizeof(l));
     l.magic               = NG_LAUNCH_MAGIC;
     l.fn_register         = fn_reg;
-    l.fn_alloc_direct     = fgng_sym(pid, k_kern_libs, "sceKernelAllocateDirectMemory", NULL);
-    l.fn_map_direct       = fgng_sym(pid, k_kern_libs, "sceKernelMapDirectMemory", NULL);
-    l.fn_munmap           = fgng_sym(pid, k_kern_libs, "sceKernelMunmap", NULL);
-    l.fn_release_direct   = fgng_sym(pid, k_kern_libs, "sceKernelReleaseDirectMemory", NULL);
-    l.fn_output_supported = fgng_sym(pid, k_video_libs, "sceVideoOutIsOutputSupported", NULL);
-    l.fn_configure_output = fgng_sym(pid, k_video_libs, "sceVideoOutConfigureOutput", NULL);
+    l.fn_alloc_direct     = fgng_sym_held(pid, k_kern_libs, "sceKernelAllocateDirectMemory", NULL);
+    l.fn_map_direct       = fgng_sym_held(pid, k_kern_libs, "sceKernelMapDirectMemory", NULL);
+    l.fn_munmap           = fgng_sym_held(pid, k_kern_libs, "sceKernelMunmap", NULL);
+    l.fn_release_direct   = fgng_sym_held(pid, k_kern_libs, "sceKernelReleaseDirectMemory", NULL);
+    l.fn_output_supported = fgng_sym_held(pid, k_video_libs, "sceVideoOutIsOutputSupported", NULL);
+    l.fn_configure_output = fgng_sym_held(pid, k_video_libs, "sceVideoOutConfigureOutput", NULL);
     l.direct_end          = (uint64_t)sceKernelGetDirectMemorySize();
     l.block_bytes         = FGNG_DISPLAY_BYTES;
     l.blocks_want         = pool_cut_ok ? NG_LAUNCH_BLOCKS : 0u;
@@ -536,38 +945,36 @@ int fgng_install_launch(uint32_t pid, uint64_t base, int *frozen, int *already,
     }
     g_fgng.image_sum = fgng_fnv1a(FGNG_NG_CORE_IMG, FGNG_NG_CORE_IMG_LEN);
 
-    /* Write launch block + stub bundle, verify readback of BOTH, then commit RegisterBuffers2 GOT */
-    {
-        struct ng_launch l_rb;
-        memset(&l_rb, 0, sizeof(l_rb));
-        if (proc_write(pid, launch_at, (const uint8_t *)&l, (uint32_t)sizeof(l)) != 0 ||
-            proc_read(pid, launch_at, (uint8_t *)&l_rb, (uint32_t)sizeof(l_rb)) != 0 ||
-            memcmp(&l_rb, &l, sizeof(l)) != 0) {
-            fgng_fail("Failed writing/verifying FGNG launch block");
-            return 0;
-        }
+    /* Write launch block via COW-safe fgng_wr_rw() (mdbg_copyin FIRST — NEVER DMAP
+     * onto a read-only shared zero page!), then write stub bundle, then commit GOT. */
+    if (fgng_wr_rw(pid, launch_at, &l, sizeof(l)) != 0) {
+        fgng_fail("COW-safe launch block write failed (page may be read-only)");
+        return 0;
     }
-    if (proc_write(pid, cave_va, bundle, (uint32_t)sizeof(bundle)) != 0 ||
+    if (!fgng_proc_held(pid) ||
+        proc_write(pid, cave_va, bundle, (uint32_t)sizeof(bundle)) != 0 ||
         proc_read(pid, cave_va, cur_bundle, (uint32_t)sizeof(cur_bundle)) != 0 ||
         memcmp(cur_bundle, bundle, sizeof(bundle)) != 0) {
         fgng_fail("Failed writing FGNG stub bundle to PF_X cave");
         return 0;
     }
-    if (!fgng_hook_slot64(pid, base + prof->vo_reg_bufs2_got_rva, fn_reg, cave_va + FGNG_OFF_REGSTUB)) {
+    if (!fgng_hook_slot64_held(pid, base + prof->vo_reg_bufs2_got_rva, fn_reg, cave_va + FGNG_OFF_REGSTUB)) {
         fgng_fail("Failed hooking RegisterBuffers2 GOT for FGNG");
         return 0;
     }
 
-    g_fgng.cave_va = cave_va;
+    g_fgng.held_pid    = 0; /* caller (gtavi-unlockfps.c) resumes *frozen */
+    g_fgng.cave_va     = cave_va;
     g_fgng.reg_slot_va = base + prof->vo_reg_bufs2_got_rva;
-    g_fgng.reg_orig = fn_reg;
-    g_fgng.state = FGNG_ST_WAIT_REG;
+    g_fgng.reg_orig    = fn_reg;
+    g_fgng.fenced      = 1;
+    g_fgng.state       = FGNG_ST_WAIT_REG;
     g_fgng.telem.state = FGNG_ST_WAIT_REG;
     g_fgng.state_t0_ms = fgng_now_ms();
     fgng_set_msg("Launch hook armed; waiting for display buffers");
-    logmsg("OK", "fgng: launch armed (profile=%s, shared=0x%llx, cave=0x%llx, pool_cut=%d, hz_want=%u, reg=0x%llx)",
-           prof->name, (unsigned long long)shared_at, (unsigned long long)cave_va,
-           pool_cut_ok, l.hz_want, (unsigned long long)fn_reg);
+    logmsg("OK", "fgng: launch armed (profile=%s, shared=0x%llx, pte_rw=%d, cave=0x%llx, pool_cut=%d, hz_want=%u, reg=0x%llx)",
+           prof->name, (unsigned long long)shared_at, ptwalk_is_writable_pte(pid, launch_at),
+           (unsigned long long)cave_va, pool_cut_ok, l.hz_want, (unsigned long long)fn_reg);
     return 1;
 }
 
@@ -577,7 +984,7 @@ static int fgng_pick_upscaler(uint32_t pid, uint64_t base, const struct vt_confi
     const struct vt_build_profile *prof = vt_profile_get();
     int want_pssr = (g_fgng.is_pro && (!cfg || !cfg->pro_taa2u)) ? 1 : 0;
 
-    /* Exact active upscaler pointer check when mapped (01.000-01.002) */
+    /* Exact active upscaler pointer check (mapped on both 01.000-01.002 and 01.003.001) */
     if (prof->fgng_upscaler_active_rva != 0u) {
         uint64_t obj = 0ull, tbl = 0ull;
         if (proc_read(pid, base + prof->fgng_upscaler_active_rva, (uint8_t *)&obj, 8u) == 0 &&
@@ -601,7 +1008,7 @@ static int fgng_pick_upscaler(uint32_t pid, uint64_t base, const struct vt_confi
         }
     }
 
-    /* Profile-driven check (01.003.001 and fallback) */
+    /* Profile-driven fallback */
     {
         uint64_t slot_p = base + prof->pssr_exec_vtable_rva;
         uint64_t orig_p = base + prof->pssr_exec_rva;
@@ -634,32 +1041,67 @@ static int fgng_attach_core(uint32_t pid, uint64_t base, const struct vt_config 
     struct ng_text txt;
     struct ng_apply app;
     struct ng_pad pad;
-    uint64_t fn_dcb_flip = 0ull, flip_slot = 0ull;
-    uint64_t fn_pad_read = 0ull, pad_slot = 0ull;
+    uint64_t img_end = base + (prof->fgng_image_end_rva ? prof->fgng_image_end_rva : 0x0f000000ull);
+    uint64_t fn_dcb_flip = 0ull, flip_slot = 0ull, cur_flip = 0ull;
+    uint64_t fn_pad_read = 0ull, pad_slot = 0ull, cur_pad = 0ull;
     uint64_t apply_slot = 0ull, apply_orig = 0ull;
     int flip_already = 0, pad_already = 0, is_pssr = 0, have_upscaler = 0;
 
     if (FGNG_NG_CORE_IMG_LEN < sizeof(*head) ||
         head->magic != NG_CORE_MAGIC || head->image_bytes != FGNG_NG_CORE_IMG_LEN) {
         fgng_fail("Embedded FGNG core.img header invalid");
+        return -1;
+    }
+
+    /* Fast non-invasive check using ONLY safe mdbg_copyout on known flip GOT slot
+     * (ZERO kernel_dynlib_* calls on the running process!). */
+    if (prof->fgng_flip_got_rva != 0u) {
+        flip_slot = base + prof->fgng_flip_got_rva;
+        if (proc_read(pid, flip_slot, (uint8_t *)&cur_flip, 8u) != 0 || !cur_flip)
+            return 0;
+        if (cur_flip >= base && cur_flip < img_end)
+            return 0; /* PLT lazy-unlinked; wait until first 3D frame draws */
+    }
+
+    /* Acquire verified all-thread SSTOP hold before ANY kernel_dynlib_* or writes */
+    if (!fgng_hold(pid))
+        return 0; /* retry next poll */
+
+    if (!fgng_proc_held(pid)) {
+        fgng_resume(pid);
         return 0;
     }
 
-    /* Check if sceAgcDcbSetFlip GOT slot is lazily linked yet (game started drawing) */
-    fn_dcb_flip = fgng_sym(pid, k_agc_libs, "sceAgcDcbSetFlip", NULL);
+    fn_dcb_flip = fgng_sym_held(pid, k_agc_libs, "sceAgcDcbSetFlip", NULL);
     if (!fn_dcb_flip)
-        fn_dcb_flip = fgng_sym(pid, k_agc_libs, "sceAgcAcbSetFlip", NULL);
-    if (!fn_dcb_flip)
-        return 0; /* keep waiting */
-
-    if (!fgng_find_got_slot(pid, base, fn_dcb_flip, g_fgng.cave_va + FGNG_OFF_STUB,
-                            &flip_slot, &flip_already) || !flip_slot)
-        return 0; /* PLT still lazy-unlinked; wait until first frame draws */
-
-    /* Freeze game cleanly for symbol lookups & transactional hook commits */
-    if (kill((pid_t)pid, SIGSTOP) != 0)
+        fn_dcb_flip = fgng_sym_held(pid, k_agc_libs, "sceAgcAcbSetFlip", NULL);
+    if (!fn_dcb_flip) {
+        fgng_resume(pid);
         return 0;
-    usleep(5000);
+    }
+
+    if (flip_slot != 0ull) {
+        if (proc_read(pid, flip_slot, (uint8_t *)&cur_flip, 8u) != 0) {
+            fgng_resume(pid);
+            return 0;
+        }
+        if (cur_flip == g_fgng.cave_va + FGNG_OFF_STUB) {
+            flip_already = 1;
+        } else if (cur_flip != fn_dcb_flip) {
+            /* Fall back to GOT scan in case build shifted */
+            flip_slot = 0ull;
+            fgng_find_got_slot(pid, base, fn_dcb_flip, g_fgng.cave_va + FGNG_OFF_STUB,
+                               &flip_slot, &flip_already);
+        }
+    } else {
+        fgng_find_got_slot(pid, base, fn_dcb_flip, g_fgng.cave_va + FGNG_OFF_STUB,
+                           &flip_slot, &flip_already);
+    }
+
+    if (!flip_slot) {
+        fgng_resume(pid);
+        return 0;
+    }
 
     memset(&s, 0, sizeof(s));
     memset(&pace, 0, sizeof(pace));
@@ -671,23 +1113,23 @@ static int fgng_attach_core(uint32_t pid, uint64_t base, const struct vt_config 
     s.abi               = NG_ABI_VERSION;
     s.state             = NG_ST_ARMED;
     s.fn_flip           = fn_dcb_flip;
-    s.fn_alloc_direct   = fgng_sym(pid, k_kern_libs, "sceKernelAllocateDirectMemory", NULL);
-    s.fn_map_direct     = fgng_sym(pid, k_kern_libs, "sceKernelMapDirectMemory", NULL);
-    s.fn_avail_direct   = fgng_sym(pid, k_kern_libs, "sceKernelAvailableDirectMemorySize", NULL);
-    s.fn_munmap         = fgng_sym(pid, k_kern_libs, "sceKernelMunmap", NULL);
-    s.fn_release_direct = fgng_sym(pid, k_kern_libs, "sceKernelReleaseDirectMemory", NULL);
-    s.fn_open           = fgng_sym(pid, k_kern_libs, "open", NULL);
-    s.fn_read           = fgng_sym(pid, k_kern_libs, "read", NULL);
-    s.fn_close          = fgng_sym(pid, k_kern_libs, "close", NULL);
-    s.fn_usleep         = fgng_sym(pid, k_kern_libs, "sceKernelUsleep", NULL);
-    s.fn_cb_nop         = fgng_sym(pid, k_agc_libs,  "sceAgcCbNop", "LtTouSCZjHM");
-    s.fn_flip_status    = fgng_sym(pid, k_video_libs, "sceVideoOutGetFlipStatus", NULL);
-    s.fn_set_flip_rate  = fgng_sym(pid, k_video_libs, "sceVideoOutSetFlipRate", NULL);
-    s.fn_wait_vblank    = fgng_sym(pid, k_video_libs, "sceVideoOutWaitVblank", NULL);
+    s.fn_alloc_direct   = fgng_sym_held(pid, k_kern_libs, "sceKernelAllocateDirectMemory", NULL);
+    s.fn_map_direct     = fgng_sym_held(pid, k_kern_libs, "sceKernelMapDirectMemory", NULL);
+    s.fn_avail_direct   = fgng_sym_held(pid, k_kern_libs, "sceKernelAvailableDirectMemorySize", NULL);
+    s.fn_munmap         = fgng_sym_held(pid, k_kern_libs, "sceKernelMunmap", NULL);
+    s.fn_release_direct = fgng_sym_held(pid, k_kern_libs, "sceKernelReleaseDirectMemory", NULL);
+    s.fn_open           = fgng_sym_held(pid, k_kern_libs, "open", NULL);
+    s.fn_read           = fgng_sym_held(pid, k_kern_libs, "read", NULL);
+    s.fn_close          = fgng_sym_held(pid, k_kern_libs, "close", NULL);
+    s.fn_usleep         = fgng_sym_held(pid, k_kern_libs, "sceKernelUsleep", NULL);
+    s.fn_cb_nop         = fgng_sym_held(pid, k_agc_libs,  "sceAgcCbNop", "LtTouSCZjHM");
+    s.fn_flip_status    = fgng_sym_held(pid, k_video_libs, "sceVideoOutGetFlipStatus", NULL);
+    s.fn_set_flip_rate  = fgng_sym_held(pid, k_video_libs, "sceVideoOutSetFlipRate", NULL);
+    s.fn_wait_vblank    = fgng_sym_held(pid, k_video_libs, "sceVideoOutWaitVblank", NULL);
 
     if (!s.fn_alloc_direct || !s.fn_map_direct || !s.fn_munmap || !s.fn_release_direct ||
         !s.fn_open || !s.fn_read || !s.fn_close || !s.fn_cb_nop || !s.fn_wait_vblank) {
-        kill((pid_t)pid, SIGCONT);
+        fgng_resume(pid);
         logmsg("WARN", "fgng: missing symbols alloc=%d map=%d mun=%d rel=%d open=%d read=%d close=%d nop=%d vbl=%d",
                !!s.fn_alloc_direct, !!s.fn_map_direct, !!s.fn_munmap, !!s.fn_release_direct,
                !!s.fn_open, !!s.fn_read, !!s.fn_close, !!s.fn_cb_nop, !!s.fn_wait_vblank);
@@ -723,17 +1165,17 @@ static int fgng_attach_core(uint32_t pid, uint64_t base, const struct vt_config 
 
     /* VRR even-flip pacer block */
     pace.magic            = NG_PACE_MAGIC;
-    pace.fn_submit_flip   = fgng_sym(pid, k_video_libs, "sceVideoOutSubmitFlip", NULL);
-    pace.fn_thread_create = fgng_sym(pid, k_kern_libs, "scePthreadCreate", NULL);
-    pace.fn_thread_join   = fgng_sym(pid, k_kern_libs, "scePthreadJoin", NULL);
+    pace.fn_submit_flip   = fgng_sym_held(pid, k_video_libs, "sceVideoOutSubmitFlip", NULL);
+    pace.fn_thread_create = fgng_sym_held(pid, k_kern_libs, "scePthreadCreate", NULL);
+    pace.fn_thread_join   = fgng_sym_held(pid, k_kern_libs, "scePthreadJoin", NULL);
 
     /* Text/overlay info block */
     txt.magic = NG_TEXT_MAGIC;
     snprintf(txt.version, sizeof(txt.version), "VT-FGNG 1.0.0");
 
-    /* Write auxiliary blocks first, then shared block */
-    proc_write(pid, g_fgng.shared_at + NG_TEXT_OFFSET, (const uint8_t *)&txt, (uint32_t)sizeof(txt));
-    proc_write(pid, g_fgng.shared_at + NG_PACE_OFFSET, (const uint8_t *)&pace, (uint32_t)sizeof(pace));
+    /* Write auxiliary blocks first via COW-safe fgng_wr_rw() */
+    fgng_wr_rw(pid, g_fgng.shared_at + NG_TEXT_OFFSET, &txt, sizeof(txt));
+    fgng_wr_rw(pid, g_fgng.shared_at + NG_PACE_OFFSET, &pace, sizeof(pace));
 
     /* Hook active upscaler vtable slot 13 -> applystub */
     have_upscaler = fgng_pick_upscaler(pid, base, cfg, &is_pssr, &apply_slot, &apply_orig);
@@ -744,9 +1186,8 @@ static int fgng_attach_core(uint32_t pid, uint64_t base, const struct vt_config 
             app.fov_object = base + prof->fgng_taa2u_obj_rva;
             app.fov_last   = 0xa0u;
         }
-        if (proc_write(pid, g_fgng.shared_at + NG_APPLY_OFFSET,
-                       (const uint8_t *)&app, (uint32_t)sizeof(app)) == 0 &&
-            fgng_hook_slot64(pid, apply_slot, apply_orig, g_fgng.cave_va + FGNG_OFF_APPLYSTUB)) {
+        if (fgng_wr_rw(pid, g_fgng.shared_at + NG_APPLY_OFFSET, &app, sizeof(app)) == 0 &&
+            fgng_hook_slot64_held(pid, apply_slot, apply_orig, g_fgng.cave_va + FGNG_OFF_APPLYSTUB)) {
             g_fgng.apply_hooked  = 1;
             g_fgng.apply_is_pssr = is_pssr;
             g_fgng.apply_slot_va = apply_slot;
@@ -760,40 +1201,58 @@ static int fgng_attach_core(uint32_t pid, uint64_t base, const struct vt_config 
         logmsg("WARN", "fgng: upscaler vtable not matched yet (will run mix fallback or retry)");
     }
 
-    /* Hook scePadReadState GOT -> padstub (for Anti-Lag) */
-    fn_pad_read = fgng_sym(pid, k_pad_libs, "scePadReadState", "YndgXqQVV7c");
-    if (fn_pad_read &&
-        fgng_find_got_slot(pid, base, fn_pad_read, g_fgng.cave_va + FGNG_OFF_PADSTUB,
-                           &pad_slot, &pad_already) && pad_slot) {
-        pad.magic       = NG_PAD_MAGIC;
-        pad.fn_original = fn_pad_read;
-        if (proc_write(pid, g_fgng.shared_at + NG_PAD_OFFSET,
-                       (const uint8_t *)&pad, (uint32_t)sizeof(pad)) == 0 &&
-            (pad_already || fgng_hook_slot64(pid, pad_slot, fn_pad_read, g_fgng.cave_va + FGNG_OFF_PADSTUB))) {
-            g_fgng.pad_hooked  = 1;
-            g_fgng.pad_slot_va = pad_slot;
-            g_fgng.pad_orig    = fn_pad_read;
-            logmsg("OK", "fgng: hooked scePadReadState GOT 0x%llx -> padstub (Anti-Lag ready)",
-                   (unsigned long long)pad_slot);
+    /* Hook scePadReadState GOT -> padstub (for Anti-Lag) using known slot first */
+    fn_pad_read = fgng_sym_held(pid, k_pad_libs, "scePadReadState", "YndgXqQVV7c");
+    if (fn_pad_read) {
+        if (prof->fgng_pad_got_rva != 0u &&
+            proc_read(pid, base + prof->fgng_pad_got_rva, (uint8_t *)&cur_pad, 8u) == 0) {
+            if (cur_pad == g_fgng.cave_va + FGNG_OFF_PADSTUB) {
+                pad_slot = base + prof->fgng_pad_got_rva;
+                pad_already = 1;
+            } else if (cur_pad == fn_pad_read) {
+                pad_slot = base + prof->fgng_pad_got_rva;
+            }
+        }
+        if (!pad_slot)
+            fgng_find_got_slot(pid, base, fn_pad_read, g_fgng.cave_va + FGNG_OFF_PADSTUB,
+                               &pad_slot, &pad_already);
+        if (pad_slot) {
+            pad.magic       = NG_PAD_MAGIC;
+            pad.fn_original = fn_pad_read;
+            if (fgng_wr_rw(pid, g_fgng.shared_at + NG_PAD_OFFSET, &pad, sizeof(pad)) == 0 &&
+                (pad_already || fgng_hook_slot64_held(pid, pad_slot, fn_pad_read, g_fgng.cave_va + FGNG_OFF_PADSTUB))) {
+                g_fgng.pad_hooked  = 1;
+                g_fgng.pad_slot_va = pad_slot;
+                g_fgng.pad_orig    = fn_pad_read;
+                logmsg("OK", "fgng: hooked scePadReadState GOT 0x%llx -> padstub (Anti-Lag ready)",
+                       (unsigned long long)pad_slot);
+            }
         }
     }
 
-    /* Write shared block and commit sceAgcDcbSetFlip GOT -> stub */
-    if (proc_write(pid, g_fgng.shared_at, (const uint8_t *)&s, (uint32_t)sizeof(s)) != 0 ||
+    /* Write shared block via fgng_wr_rw() and commit sceAgcDcbSetFlip GOT -> stub */
+    if (fgng_wr_rw(pid, g_fgng.shared_at, &s, sizeof(s)) != 0 ||
         (!flip_already &&
-         !fgng_hook_slot64(pid, flip_slot, fn_dcb_flip, g_fgng.cave_va + FGNG_OFF_STUB))) {
-        kill((pid_t)pid, SIGCONT);
+         !fgng_hook_slot64_held(pid, flip_slot, fn_dcb_flip, g_fgng.cave_va + FGNG_OFF_STUB))) {
+        if (g_fgng.apply_hooked && g_fgng.apply_slot_va && g_fgng.apply_orig)
+            proc_write(pid, g_fgng.apply_slot_va, (const uint8_t *)&g_fgng.apply_orig, 8u);
+        if (g_fgng.pad_hooked && g_fgng.pad_slot_va && g_fgng.pad_orig)
+            proc_write(pid, g_fgng.pad_slot_va, (const uint8_t *)&g_fgng.pad_orig, 8u);
+        g_fgng.apply_hooked = 0;
+        g_fgng.pad_hooked   = 0;
+        fgng_resume(pid);
         fgng_fail("Failed committing sceAgcDcbSetFlip GOT hook");
         return -1;
     }
 
     g_fgng.flip_slot_va = flip_slot;
     g_fgng.flip_orig    = fn_dcb_flip;
-    kill((pid_t)pid, SIGCONT);
+    fgng_resume(pid);
 
     g_fgng.state = FGNG_ST_WAIT_LOAD;
     g_fgng.telem.state = FGNG_ST_WAIT_LOAD;
     g_fgng.state_t0_ms = fgng_now_ms();
+    g_fgng.mprotect_hold_fails = 0;
     fgng_set_msg("Flip hook active; loading FGNG core.img");
     logmsg("OK", "fgng: hooked sceAgcDcbSetFlip GOT 0x%llx -> stub; waiting for core load",
            (unsigned long long)flip_slot);
@@ -813,31 +1272,31 @@ static void fgng_try_upscaler_failover(uint32_t pid, uint64_t base) {
         proc_read(pid, new_slot, (uint8_t *)&cur, 8u) != 0 || cur != new_orig)
         return;
 
-    if (kill((pid_t)pid, SIGSTOP) != 0)
+    if (!fgng_hold(pid))
         return;
-    usleep(3000);
 
-    if (g_fgng.apply_hooked && g_fgng.apply_slot_va && g_fgng.apply_orig)
-        proc_write(pid, g_fgng.apply_slot_va, (const uint8_t *)&g_fgng.apply_orig, 8u);
+    if (fgng_proc_held(pid)) {
+        if (g_fgng.apply_hooked && g_fgng.apply_slot_va && g_fgng.apply_orig)
+            proc_write(pid, g_fgng.apply_slot_va, (const uint8_t *)&g_fgng.apply_orig, 8u);
 
-    memset(&app, 0, sizeof(app));
-    app.magic       = NG_APPLY_MAGIC;
-    app.fn_original = new_orig;
-    if (!new_is_pssr && prof->fgng_taa2u_obj_rva != 0u) {
-        app.fov_object = base + prof->fgng_taa2u_obj_rva;
-        app.fov_last   = 0xa0u;
+        memset(&app, 0, sizeof(app));
+        app.magic       = NG_APPLY_MAGIC;
+        app.fn_original = new_orig;
+        if (!new_is_pssr && prof->fgng_taa2u_obj_rva != 0u) {
+            app.fov_object = base + prof->fgng_taa2u_obj_rva;
+            app.fov_last   = 0xa0u;
+        }
+        if (fgng_wr_rw(pid, g_fgng.shared_at + NG_APPLY_OFFSET, &app, sizeof(app)) == 0 &&
+            fgng_hook_slot64_held(pid, new_slot, new_orig, g_fgng.cave_va + FGNG_OFF_APPLYSTUB)) {
+            g_fgng.apply_hooked  = 1;
+            g_fgng.apply_is_pssr = new_is_pssr;
+            g_fgng.apply_slot_va = new_slot;
+            g_fgng.apply_orig    = new_orig;
+            logmsg("OK", "fgng: auto-switched upscaler hook to %s::Execute (0x%llx)",
+                   new_is_pssr ? "PSSR" : "TAA2U", (unsigned long long)new_slot);
+        }
     }
-    if (proc_write(pid, g_fgng.shared_at + NG_APPLY_OFFSET,
-                   (const uint8_t *)&app, (uint32_t)sizeof(app)) == 0 &&
-        fgng_hook_slot64(pid, new_slot, new_orig, g_fgng.cave_va + FGNG_OFF_APPLYSTUB)) {
-        g_fgng.apply_hooked  = 1;
-        g_fgng.apply_is_pssr = new_is_pssr;
-        g_fgng.apply_slot_va = new_slot;
-        g_fgng.apply_orig    = new_orig;
-        logmsg("OK", "fgng: auto-switched upscaler hook to %s::Execute (0x%llx)",
-               new_is_pssr ? "PSSR" : "TAA2U", (unsigned long long)new_slot);
-    }
-    kill((pid_t)pid, SIGCONT);
+    fgng_resume(pid);
 }
 
 void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
@@ -853,6 +1312,10 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
         pid == 0u || pid != g_fgng.pid || base != g_fgng.base)
         return;
 
+    /* Abort immediately if the game process is exiting or replaced */
+    if (fgng_proc_gone(pid))
+        return;
+
     /* ---- State 1: Waiting for RegisterBuffers2 (regstub) ---- */
     if (g_fgng.state == FGNG_ST_WAIT_REG) {
         struct ng_launch l;
@@ -860,8 +1323,11 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
                       (uint8_t *)&l, (uint32_t)sizeof(l)) != 0)
             return;
         if (l.magic != NG_LAUNCH_MAGIC || l.fn_register == 0ull) {
-            if (g_fgng.reg_slot_va && g_fgng.reg_orig)
-                proc_write(pid, g_fgng.reg_slot_va, (const uint8_t *)&g_fgng.reg_orig, 8u);
+            if (g_fgng.reg_slot_va && g_fgng.reg_orig && fgng_hold(pid)) {
+                if (fgng_proc_held(pid))
+                    proc_write(pid, g_fgng.reg_slot_va, (const uint8_t *)&g_fgng.reg_orig, 8u);
+                fgng_resume(pid);
+            }
             fgng_fail("FGNG launch block overwritten before RegisterBuffers2; unhooked safely");
             return;
         }
@@ -904,7 +1370,7 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
         return;
     }
 
-    /* ---- State 3: Waiting for stub to load core.img -> kernel_mprotect -> go=1 ---- */
+    /* ---- State 3: Waiting for stub to load core.img -> safe kernel_mprotect -> go=1 ---- */
     if (g_fgng.state == FGNG_ST_WAIT_LOAD) {
         struct ng_shared s;
         if (proc_read(pid, g_fgng.shared_at, (uint8_t *)&s, (uint32_t)sizeof(s)) != 0)
@@ -916,33 +1382,68 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
             uint64_t img_end = base + (prof->fgng_image_end_rva ? prof->fgng_image_end_rva : 0x0f000000ull);
             uint64_t first = 0ull;
             uint32_t go = 1u;
-            int made = 0, seen = 0, told = 0;
+            int cur_prot = -1, new_prot = -1, made = 0, seen = 0, told = 0;
 
             if (s.image_sum != g_fgng.image_sum) {
+                fgng_unhook_core_hooks(pid);
                 fgng_fail("FGNG core.img checksum mismatch after load");
                 return;
             }
-            if (!s.region || s.region_bytes != g_fgng.region_bytes || (s.region & 0x1ffffull) != 0ull ||
-                (s.region < img_end && s.region + s.region_bytes > base) ||
-                (s.region < g_fgng.shared_at + 0x1000ull && s.region + s.region_bytes > g_fgng.shared_at)) {
+            if (!fgng_region_ok(s.region, s.region_bytes, g_fgng.region_bytes, 0x20000ull,
+                                base, img_end, g_fgng.shared_at, g_fgng.shared_at + 0x1000ull)) {
+                fgng_unhook_core_hooks(pid);
                 fgng_fail("FGNG core region sanity check failed");
                 return;
             }
-            if (kill((pid_t)pid, SIGSTOP) != 0)
+            if (!fgng_vma_check_prot(pid, s.region, g_fgng.region_bytes,
+                                     (uint32_t)(KVME_PROT_READ | KVME_PROT_WRITE))) {
+                fgng_unhook_core_hooks(pid);
+                fgng_fail("FGNG core VMA is not RW (0x3); refusing kernel_mprotect for safety");
                 return;
-            usleep(3000);
-            made = (kernel_mprotect((pid_t)pid, (intptr_t)s.region, (size_t)g_fgng.region_bytes,
-                                    PROT_READ | PROT_WRITE | PROT_EXEC) == 0);
-            seen = made &&
-                   proc_read(pid, s.region, (uint8_t *)&first, 8u) == 0 &&
-                   first == NG_CORE_MAGIC;
-            told = seen &&
-                   proc_write(pid, g_fgng.shared_at + offsetof(struct ng_shared, go),
-                              (const uint8_t *)&go, sizeof(go)) == 0;
-            kill((pid_t)pid, SIGCONT);
+            }
+            if (!fgng_hold(pid)) {
+                if (++g_fgng.mprotect_hold_fails >= 3) {
+                    fgng_unhook_core_hooks(pid);
+                    fgng_fail("Could not hold game stopped for kernel_mprotect (3 tries)");
+                }
+                return;
+            }
 
+            /* Read-only pre-flight check on vm_entry->protection BEFORE touching kernel memory! */
+            if (fgng_proc_held(pid)) {
+                cur_prot = kernel_get_vmem_protection((pid_t)pid, (intptr_t)s.region,
+                                                      (size_t)g_fgng.region_bytes);
+                if (cur_prot == (PROT_READ | PROT_WRITE) && fgng_proc_held(pid)) {
+                    made = (kernel_mprotect((pid_t)pid, (intptr_t)s.region,
+                                            (size_t)g_fgng.region_bytes,
+                                            PROT_READ | PROT_WRITE | PROT_EXEC) == 0);
+                    if (made && fgng_proc_held(pid)) {
+                        new_prot = kernel_get_vmem_protection((pid_t)pid, (intptr_t)s.region,
+                                                              (size_t)g_fgng.region_bytes);
+                        if (new_prot != (PROT_READ | PROT_WRITE | PROT_EXEC))
+                            made = 0;
+                    }
+                    seen = made &&
+                           proc_read(pid, s.region, (uint8_t *)&first, 8u) == 0 &&
+                           first == NG_CORE_MAGIC;
+                    told = seen &&
+                           fgng_wr_rw(pid, g_fgng.shared_at + offsetof(struct ng_shared, go),
+                                      &go, sizeof(go)) == 0;
+                }
+            }
+            fgng_resume(pid);
+
+            if (cur_prot != (PROT_READ | PROT_WRITE)) {
+                char msg[96];
+                snprintf(msg, sizeof(msg),
+                         "Refused kernel_mprotect (vm_entry prot=0x%x, expected 0x3)", cur_prot);
+                fgng_unhook_core_hooks(pid);
+                fgng_fail(msg);
+                return;
+            }
             if (!made || !seen || !told) {
-                fgng_fail(!made ? "kernel_mprotect RWX failed for FGNG core"
+                fgng_unhook_core_hooks(pid);
+                fgng_fail(!made ? "kernel_mprotect RWX failed or did not verify (0x7)"
                                 : "FGNG core hand-over failed");
                 return;
             }
@@ -951,8 +1452,9 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
             g_fgng.state_t0_ms = now;
             g_fgng.last_poll_ms = 0;
             fgng_set_msg("FGNG core running");
-            logmsg("OK", "fgng: core executable at 0x%llx (%llu B); hand-over complete!",
-                   (unsigned long long)s.region, (unsigned long long)g_fgng.region_bytes);
+            logmsg("OK", "fgng: core executable at 0x%llx (%llu B, prot 0x%x->0x%x); hand-over complete!",
+                   (unsigned long long)s.region, (unsigned long long)g_fgng.region_bytes,
+                   cur_prot, new_prot);
             return;
         }
         if (s.state == NG_ST_RUNNING) {
@@ -964,13 +1466,21 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
         }
         if (s.state == NG_ST_FAILED) {
             char msg[96];
-            snprintf(msg, sizeof(msg), "FGNG core load failed (code=%u detail=%lld)",
-                     s.fail, (long long)s.detail);
+            fgng_unhook_core_hooks(pid);
+            if (s.fail == NG_FAIL_OPEN) {
+                snprintf(msg, sizeof(msg),
+                         "Game cannot open /data/ps5-fg-ng/core.img (enable ShadowMountPlus / kraken-mount)");
+            } else {
+                snprintf(msg, sizeof(msg), "FGNG core load failed (code=%u detail=%lld)",
+                         s.fail, (long long)s.detail);
+            }
             fgng_fail(msg);
             return;
         }
-        if (now - g_fgng.state_t0_ms > 30000u)
+        if (now - g_fgng.state_t0_ms > 30000u) {
+            fgng_unhook_core_hooks(pid);
             fgng_fail("Timed out waiting for FGNG core.img load");
+        }
         return;
     }
 
@@ -986,13 +1496,13 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
         }
     }
 
-    /* Push pending live config immediately */
+    /* Push pending live config immediately via COW-safe fenced fgng_wr_rw() */
     if (g_fgng.cfg_dirty && cfg) {
         struct ng_cfg next;
         fgng_fill_ng_cfg(&next, cfg);
         if (memcmp(&next, &g_fgng.cfg_sent, sizeof(next)) != 0) {
-            if (proc_write(pid, g_fgng.shared_at + offsetof(struct ng_shared, cfg),
-                           (const uint8_t *)&next, (uint32_t)sizeof(next)) == 0) {
+            if (fgng_wr_rw(pid, g_fgng.shared_at + offsetof(struct ng_shared, cfg),
+                           &next, sizeof(next)) == 0) {
                 g_fgng.cfg_sent = next;
                 g_fgng.cfg_dirty = 0;
                 logmsg("INFO", "fgng: pushed live config (en=%d gen=%s mode=%d ui_masks=%d hud=%d scenes=%d al=%d sharp=%d col=%d fps_ovl=%d)",
@@ -1070,14 +1580,14 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
             int32_t cback = 0;
             uint32_t chz  = ng_mode_asks_120hz(cmode) ? 1u : 0u;
             uint32_t cseq = s.change_done + 1u;
-            if (proc_write(pid, g_fgng.shared_at + offsetof(struct ng_shared, change_mode),
-                           (const uint8_t *)&cmode, 4u) == 0 &&
-                proc_write(pid, g_fgng.shared_at + offsetof(struct ng_shared, change_back_on),
-                           (const uint8_t *)&cback, 4u) == 0 &&
-                proc_write(pid, g_fgng.shared_at + offsetof(struct ng_shared, change_hz),
-                           (const uint8_t *)&chz, 4u) == 0 &&
-                proc_write(pid, g_fgng.shared_at + offsetof(struct ng_shared, change_seq),
-                           (const uint8_t *)&cseq, 4u) == 0) {
+            if (fgng_wr_rw(pid, g_fgng.shared_at + offsetof(struct ng_shared, change_mode),
+                           &cmode, 4u) == 0 &&
+                fgng_wr_rw(pid, g_fgng.shared_at + offsetof(struct ng_shared, change_back_on),
+                           &cback, 4u) == 0 &&
+                fgng_wr_rw(pid, g_fgng.shared_at + offsetof(struct ng_shared, change_hz),
+                           &chz, 4u) == 0 &&
+                fgng_wr_rw(pid, g_fgng.shared_at + offsetof(struct ng_shared, change_seq),
+                           &cseq, 4u) == 0) {
                 g_fgng.mode_change_seq = cseq;
             }
         }
@@ -1090,7 +1600,7 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
             g_fgng.telem.ui_masks_on = u.on ? 1u : 0u;
         }
 
-        /* Check upscaler calls & auto-failover between PSSR and TAA2U on 01.003.001 */
+        /* Check upscaler calls & auto-failover between PSSR and TAA2U */
         if (g_fgng.apply_hooked) {
             struct ng_apply a;
             if (proc_read(pid, g_fgng.shared_at + NG_APPLY_OFFSET,
@@ -1116,8 +1626,8 @@ void fgng_host_tick(uint32_t pid, uint64_t base, const struct vt_config *cfg,
         st.cpu_pct = -1;
         st.gpu_mhz = -1;
         st.power_w = -1;
-        proc_write(pid, g_fgng.shared_at + NG_TEXT_OFFSET + offsetof(struct ng_text, stats),
-                   (const uint8_t *)&st, (uint32_t)sizeof(st));
+        fgng_wr_rw(pid, g_fgng.shared_at + NG_TEXT_OFFSET + offsetof(struct ng_text, stats),
+                   &st, sizeof(st));
     }
 }
 

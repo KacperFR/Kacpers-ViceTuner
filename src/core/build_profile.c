@@ -93,6 +93,8 @@ static const struct vt_build_profile g_profiles[] = {
         .lfc_rt_ctx_rva = LFC_RT_CTX_RVA,
         .fgng_shared_rva = 0x0e7c7000u,
         .fgng_image_end_rva = 0x0e7c8000u,
+        .fgng_flip_got_rva = 0x0a3eb6c0u,
+        .fgng_pad_got_rva = 0x0a3ea780u,
         .fgng_upscaler_active_rva = 0x0b3d2138u,
         .fgng_taa2u_obj_rva = 0x0b3d2db0u,
 
@@ -231,13 +233,17 @@ static const struct vt_build_profile g_profiles[] = {
         .force120_status_rva = 0x0dba2c80u,
         .fg_rt_ctx_rva = 0x0dba2f80u,
         .lfc_rt_ctx_rva = 0x0dba3080u,
-        /* 4 KB trailing slack page strictly past PH7 __bss_end (0x0e6e1da8) inside
-         * the 16 KB-aligned RW VMA ending at 0x0e6e4000 — immune to crt0 .bss zeroing
-         * and unreachable by any game variable (matches 01.002's 0x0e7c7000 design). */
+        /* Verified 01.003.001 FGNG offsets (matches ps5-fgng PR #281 PPSA01547/PPSA38500):
+         *   - 0x0e6e3000..0x0e6e3fff: 4 KB trailing slack page strictly past __bss_end (0x0e6e1da8)
+         *     inside the 16 KB-aligned RW VMA ending at 0x0e6e4000 (immune to crt0 .bss zeroing).
+         *   - 0x0a3477b8: sceAgcDcbSetFlip GOT slot; 0x0a346878: scePadReadState GOT slot.
+         *   - 0x0b32ed18: active upscaler ptr; 0x0b32f990: TAA2U object (+0xa0 FOV limit). */
         .fgng_shared_rva = 0x0e6e3000u,
         .fgng_image_end_rva = 0x0e6e4000u,
-        .fgng_upscaler_active_rva = 0u,
-        .fgng_taa2u_obj_rva = 0u,
+        .fgng_flip_got_rva = 0x0a3477b8u,
+        .fgng_pad_got_rva = 0x0a346878u,
+        .fgng_upscaler_active_rva = 0x0b32ed18u,
+        .fgng_taa2u_obj_rva = 0x0b32f990u,
 
         /* Host-written / game-read-only tables in zeroed PH3 RELRO tail (0x0a349ba0..0x0a34b2a0) */
         .force120_sym_rva = 0x0a349ba0u,

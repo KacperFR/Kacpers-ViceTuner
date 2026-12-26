@@ -1729,12 +1729,16 @@ static void test_fgng_integration_and_exclusion(void) {
                                       pstub, sizeof(pstub)) == 0);
     }
 
-    /* 5. Verify both 01.000-01.002 and 01.003.001 profiles have clean trailing FGNG pages past __bss_end */
+    /* 5. Verify both 01.000-01.002 and 01.003.001 profiles have clean trailing FGNG pages + GOT slots */
     for (size_t i = 0; i < vt_profile_count(); i++) {
         const struct vt_build_profile *p = vt_profile_by_index(i);
         assert(p->fgng_shared_rva != 0u);
         assert((p->fgng_shared_rva & 0xfffu) == 0u);
         assert(p->fgng_shared_rva + 0x1000u <= p->fgng_image_end_rva);
+        assert(p->fgng_flip_got_rva >= p->got_start_rva && p->fgng_flip_got_rva < p->got_end_rva);
+        assert(p->fgng_pad_got_rva >= p->got_start_rva && p->fgng_pad_got_rva < p->got_end_rva);
+        assert(p->fgng_upscaler_active_rva != 0u);
+        assert(p->fgng_taa2u_obj_rva != 0u);
         assert(p->fgng_shared_rva + 0x1000u <= p->vt_tc_shm_rva ||
                p->fgng_shared_rva >= p->lfc_rt_ctx_rva + 0x1000u);
         assert(p->fgng_shared_rva + 0x1000u <= p->new_array_rva ||
@@ -1743,6 +1747,24 @@ static void test_fgng_integration_and_exclusion(void) {
     }
     assert(vt_profile_by_index(1)->fgng_shared_rva == 0x0e6e3000u);
     assert(vt_profile_by_index(1)->fgng_image_end_rva == 0x0e6e4000u);
+    assert(vt_profile_by_index(1)->fgng_flip_got_rva == 0x0a3477b8u);
+    assert(vt_profile_by_index(1)->fgng_pad_got_rva == 0x0a346878u);
+    assert(vt_profile_by_index(1)->fgng_upscaler_active_rva == 0x0b32ed18u);
+    assert(vt_profile_by_index(1)->fgng_taa2u_obj_rva == 0x0b32f990u);
+
+    /* 6. Verify fgng_region_ok() rejects unaligned, wrapping, or overlapping ranges before kernel_mprotect */
+    {
+        uint64_t img_lo = 0x02830000ull, img_hi = 0x02830000ull + 0x0e6e4000ull;
+        uint64_t blk_lo = 0x02830000ull + 0x0e6e3000ull, blk_hi = blk_lo + 0x1000ull;
+        uint64_t want = 0xa0000ull;
+        assert(fgng_region_ok(0x20d080000ull, want, want, 0x20000ull, img_lo, img_hi, blk_lo, blk_hi) == 1);
+        assert(fgng_region_ok(0ull, want, want, 0x20000ull, img_lo, img_hi, blk_lo, blk_hi) == 0);
+        assert(fgng_region_ok(0x20d081000ull, want, want, 0x20000ull, img_lo, img_hi, blk_lo, blk_hi) == 0); /* unaligned */
+        assert(fgng_region_ok(0x20d080000ull, want + 0x20000ull, want, 0x20000ull, img_lo, img_hi, blk_lo, blk_hi) == 0);
+        assert(fgng_region_ok(0x03000000ull, want, want, 0x20000ull, img_lo, img_hi, blk_lo, blk_hi) == 0); /* overlaps eboot */
+        assert(fgng_region_ok(blk_lo & ~0x1ffffull, want, want, 0x20000ull, img_lo, img_hi, blk_lo, blk_hi) == 0); /* overlaps shared */
+        assert(fgng_region_ok(0xffffffffffff0000ull, 0x20000ull, 0x20000ull, 0x20000ull, img_lo, img_hi, blk_lo, blk_hi) == 0); /* wrap */
+    }
 }
 
 int main(void) {

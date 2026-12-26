@@ -31,6 +31,7 @@
 #define PTW_VMSPACE_SCAN_END  0x400ULL
 
 #define PTW_PTE_PRESENT  0x1ULL
+#define PTW_PTE_RW       0x2ULL
 #define PTW_PTE_PS       0x80ULL
 #define PTW_PHYS_MASK    0x000FFFFFFFFFF000ULL
 #define PTW_PHYS_BOUND   0x1000000000ULL
@@ -248,7 +249,8 @@ int ptwalk_read(uint32_t pid, uint64_t va, void *dst, uint64_t len) {
     return PTWALK_OK;
 }
 
-int ptwalk_write(uint32_t pid, uint64_t va, const void *src, uint64_t len) {
+static int ptwalk_write_impl(uint32_t pid, uint64_t va, const void *src,
+                             uint64_t len, int require_rw) {
     uint64_t cr3 = 0;
     if (!src || len == 0 || va + len < va)
         return PTWALK_RESOLVE_FAILED;
@@ -263,6 +265,8 @@ int ptwalk_write(uint32_t pid, uint64_t va, const void *src, uint64_t len) {
         int      lvl = -1;
         if (ptw_walk_leaf(g_ptw_dmap, cr3, cur_va, &e, &lvl) != 0)
             return PTWALK_RESOLVE_FAILED;
+        if (require_rw && !(e & PTW_PTE_RW))
+            return PTWALK_RO_REFUSED;
 
         uint64_t page_size;
         if      (lvl == 3) page_size = 0x1000ULL;
@@ -290,4 +294,22 @@ int ptwalk_write(uint32_t pid, uint64_t va, const void *src, uint64_t len) {
         done += n;
     }
     return PTWALK_OK;
+}
+
+int ptwalk_write(uint32_t pid, uint64_t va, const void *src, uint64_t len) {
+    return ptwalk_write_impl(pid, va, src, len, 0);
+}
+
+int ptwalk_write_rw_only(uint32_t pid, uint64_t va, const void *src, uint64_t len) {
+    return ptwalk_write_impl(pid, va, src, len, 1);
+}
+
+int ptwalk_is_writable_pte(uint32_t pid, uint64_t va) {
+    uint64_t cr3 = 0, e = 0;
+    int lvl = -1;
+    if (ptw_get_cr3(pid, &cr3) != PTWALK_OK)
+        return 0;
+    if (ptw_walk_leaf(g_ptw_dmap, cr3, va, &e, &lvl) != 0)
+        return 0;
+    return ((e & (PTW_PTE_PRESENT | PTW_PTE_RW)) == (PTW_PTE_PRESENT | PTW_PTE_RW)) ? 1 : 0;
 }

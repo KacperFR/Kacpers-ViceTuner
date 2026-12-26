@@ -84,5 +84,8 @@ int fgng_build_stub_bundle(uint8_t bundle[FGNG_BUNDLE_SIZE], uint64_t shared_at,
                            const uint8_t *stub, size_t stub_len,
                            const uint8_t *applystub, size_t applystub_len,
                            const uint8_t *padstub, size_t padstub_len);
+int fgng_region_ok(uint64_t at, uint64_t bytes, uint64_t want, uint64_t align,
+                   uint64_t img_lo, uint64_t img_hi,
+                   uint64_t blk_lo, uint64_t blk_hi);
 
 #endif /* FGNG_HOST_H */
