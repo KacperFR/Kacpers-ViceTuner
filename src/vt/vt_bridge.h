@@ -55,6 +55,13 @@ int  vt_bridge_init(const struct vt_bridge_io *io, struct vt_config *out_cfg,
                     char *out_url, size_t url_cap);
 void vt_bridge_set_sysinfo(int is_pro, uint32_t fw_ver);
 void vt_bridge_set_compat(int hz120_active, int fg_cave_conflict, const char *title_id);
+void vt_bridge_set_fgng_telemetry(uint32_t state, uint32_t copy_state, uint32_t gen_live,
+                                  uint32_t mode_live, uint32_t game_fps, uint32_t gen_fps,
+                                  uint32_t shown_fps, uint32_t added, uint32_t hdr_on,
+                                  uint32_t ui_masks_on, uint32_t al_state,
+                                  uint32_t upscaler_calls, uint32_t warp_frames,
+                                  uint32_t fsr3_frames, uint32_t fail_code,
+                                  const char *status_msg);
 void vt_bridge_set_drs_bounds(uint32_t boot_res_pct, uint32_t output_res);
 void vt_bridge_attach(uint32_t pid, uint64_t base);
 void vt_bridge_attach_ex(uint32_t pid, uint64_t base, int xom_mode);

@@ -24,6 +24,23 @@ struct vt_state {
     uint32_t              fg_avg_dt_us;
     uint32_t              fg_rate;
     uint32_t              fg_reg_state;
+    /* Live FGNG (ps5-fgng v1.0.0) telemetry */
+    uint32_t              fgng_state;       /* 0=OFF,1=WAIT_REG,2=WAIT_FLIP,3=WAIT_LOAD,4=RUNNING,5=ERR */
+    uint32_t              fgng_copy_state;
+    uint32_t              fgng_gen_live;    /* 0=MOTION, 1=FSR3 */
+    uint32_t              fgng_mode_live;
+    uint32_t              fgng_game_fps;
+    uint32_t              fgng_gen_fps;
+    uint32_t              fgng_shown_fps;
+    uint32_t              fgng_added;
+    uint32_t              fgng_hdr_on;
+    uint32_t              fgng_ui_masks_on;
+    uint32_t              fgng_al_state;
+    uint32_t              fgng_upscaler_calls;
+    uint32_t              fgng_warp_frames;
+    uint32_t              fgng_fsr3_frames;
+    uint32_t              fgng_fail_code;
+    char                  fgng_status_msg[96];
     /* Live LFC telemetry sampled from LFC_RT_CTX_RVA */
     int32_t               lfc_rate;         /* flip rate in effect, -1 = runtime not active */
     uint32_t              lfc_changes;      /* flip rate changes it has made */

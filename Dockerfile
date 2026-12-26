@@ -2,7 +2,7 @@ FROM --platform=linux/amd64 ubuntu:24.04
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-        clang-18 lld-18 llvm-18 llvm-18-dev make wget unzip ca-certificates \
+        clang-18 lld-18 llvm-18 llvm-18-dev make wget unzip python3 ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 
 ARG SDK_VERSION=v0.50

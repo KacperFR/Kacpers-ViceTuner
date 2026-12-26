@@ -5,7 +5,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define VT_VERSION      "2.6.0"
+#define VT_VERSION      "2.7.0"
 #define VT_DATA_DIR     "/data/vicetuner"
 #define VT_CONFIG_PATH  "/data/vicetuner/config.txt"
 #define VT_LEGACY_PATH  "/data/gtavi-unlockfps/fps.txt"
@@ -49,6 +49,21 @@ struct vt_config {
     uint32_t lfc;             /* 0/1: VRR LFC by flip rate on 120 Hz VRR; steps aside for FrameGen */
     uint32_t shortcuts;       /* 0/1: DualSense L1+R1+D-Pad live shortcuts (default 1) */
 
+    /* FGNG Frame Gen (Swordpdf/ps5-fgng v1.0.0: MOTION & FSR 3.1; mutually exclusive with fg) */
+    uint32_t fgng;            /* 0 = off, 1 = FGNG enabled (auto-disables ViceTuner fg) */
+    uint32_t fgng_generator;  /* 0 = MOTION, 1 = FSR 3.1 (switches live) */
+    uint32_t fgng_mode;       /* 0 = 30->60, 1 = 40->120, 2 = 60->120, 3 = Unlocked */
+    uint32_t fgng_sharpen;    /* 0..100: FGNG sharpening strength % (live) */
+    uint32_t fgng_color;      /* 0 = Off, 1 = Subtle, 2 = Vivid, 3 = Cinema (live) */
+    uint32_t fgng_scenes;     /* 0 = REAL, 1 = BLEND, 2 = MIXED (live) */
+    uint32_t fgng_hud;        /* 0 = Auto, 1 = Always, 2 = None (live) */
+    uint32_t fgng_ui_masks;   /* 0 = Off, 1 = On (Exact UI Masks), 2 = Debug Magenta (live) */
+    uint32_t fgng_anti_lag;   /* 0 = Off, 1 = Anti-Lag pre-input pacer (live) */
+    uint32_t fgng_fps_counter;/* 0 = Off, 1 = FPS, 2 = Stats, 3 = Graph (live) */
+    uint32_t fgng_hdr;        /* 0 = Auto, 1 = Force 10-bit HDR, 2 = Force 8-bit SDR */
+    uint32_t fgng_queue;      /* 1..4: display flip queue depth (default 2, live) */
+    uint32_t fgng_vrr_pace;   /* 0 = Off, 1 = Auto VRR even-flip pacing, 2 = Force VRR (live) */
+
     /* ViceTuner Web UI & live tuner settings */
     uint32_t web_port;        /* 1024..65535 (default 6160) */
     uint32_t preset;          /* 0..15 (default 0 = Stock) */
@@ -87,6 +102,8 @@ struct vt_config {
 #define VT_COMPAT_LOD_LOCK_WARN    (1u << 5) /* lod_lock=1 advisory (driving rubberbanding) */
 #define VT_COMPAT_PRO_100_OOM      (1u << 6) /* pro_highres=1 + res_pct>90 (low main pool headroom) */
 #define VT_COMPAT_FG_MIN_EXCEEDS   (1u << 7) /* fg_min_fps >= fg_target_fps */
+#define VT_COMPAT_FGNG_OUT_RES     (1u << 8) /* fgng=1 with output_res != 0 (FGNG needs 4K output) */
+#define VT_COMPAT_FGNG_HIGHRES     (1u << 9) /* fgng=1 with base_highres=1 or pro_highres=1 */
 
 uint32_t vt_check_compat(const struct vt_config *cfg, int is_pro,
                          char *warn_buf, size_t warn_cap);

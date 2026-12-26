@@ -44,6 +44,7 @@
 #include "ps5_sys.h"
 #include "force120_host.h"
 #include "fg_host.h"
+#include "fgng_host.h"
 #include "heap_patch.h"
 #include "vt_config.h"
 
@@ -57,7 +58,7 @@ extern int vt_bridge_pause120_active(void);
 static inline int vt_bridge_pause120_active(void) { return 0; }
 #endif
 
-#define TOOL_VERSION "2.6.0"
+#define TOOL_VERSION "2.7.0"
 
 /* Process name shown by payload managers (PLDMGR lists names ending in .elf;
  * kernel keeps at most 19 chars). */
@@ -1421,6 +1422,8 @@ static int      g_xom_mode = 0;
 
 static void sync_from_vt_config(const struct vt_config *c) {
     g_cfg = *c;
+    if (g_cfg.fg && g_cfg.fgng)
+        g_cfg.fg = 0u; /* strictly only 1 frame gen at once */
     if (!g_xom_mode && g_cfg.fg == 1u && g_cfg.refresh_hz == REFRESH_HZ_60 &&
         g_cfg.fps > 30u && g_cfg.fg_target_fps == 0u) {
         logmsg("INFO", "fg=1 with refresh_hz=60: clamping base fps %u -> 30 for 30->60 FrameGen",
@@ -1436,7 +1439,7 @@ static int g_lfc_ready = 0;      /* VRR LFC may go into the running game (see st
  * is NOT installed (both share the libc.prx executable tail & VideoOut GOT slots,
  * so injecting LFC live when FG is paused would overwrite live FG code). */
 static int lfc_wanted(uint32_t pid, uint64_t base) {
-    return g_cfg.lfc && !fg_runtime_cave_va(pid, base);
+    return g_cfg.lfc && !g_cfg.fgng && !fg_runtime_cave_va(pid, base);
 }
 
 /* Puts VRR LFC into the state the settings ask for: at the start of a session, and
@@ -1486,14 +1489,15 @@ static void on_vt_cfg_change(const struct vt_config *c, int live_only) {
                    g_cfg.fps, g_cfg.motion_blur, g_cfg.lod_scale ? g_cfg.lod_scale : 100u);
             return;
         }
+        fgng_host_push_cfg(&g_cfg);
         int paused120 = vt_bridge_pause120_active();
         apply_lfc(g_active_pid, g_active_base);
         update_live_globals(g_active_pid, g_active_base);
-        if (!paused120)
+        if (!paused120 && !fgng_host_is_active())
             trigger_fliprate_recalc(g_active_pid, g_active_base);
         apply_weather_classic_fix(g_active_pid, g_active_base, g_cfg.weather_fix ? 1 : 0, NULL);
-        logmsg("INFO", "vt: applied live config (fps=%u, mb=%u, weather_fix=%u%s)",
-               g_cfg.fps, g_cfg.motion_blur, g_cfg.weather_fix,
+        logmsg("INFO", "vt: applied live config (fps=%u, mb=%u, weather_fix=%u, fg=%u, fgng=%u%s)",
+               g_cfg.fps, g_cfg.motion_blur, g_cfg.weather_fix, g_cfg.fg, g_cfg.fgng,
                paused120 ? ", pause120 active" : "");
     }
 }
@@ -1604,6 +1608,7 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     int weather_alr = 0, pro_taa2u_alr = 0, low_shad_alr = 0, low_shad2_alr = 0, rt_shad_alr = 0;
     int low_refl_alr = 0, low_vol_alr = 0, lod_alr = 0, low_bvh_alr = 0, mb_alr = 0;
     int fg_probe_hooked = 0, fg_probe_alr = 0;
+    int fgng_hooked = 0, fgng_alr = 0, fgng_pool_ok = 0;
     unsigned long found_ms = elapsed_ms();
     char flags[160];
     uint32_t text_prot = 0u;
@@ -1611,6 +1616,7 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
 
     g_xom_mode = 0;
     fg_host_reset_session();
+    fgng_host_reset_session();
     logmsg("OK", "found %s pid %u%s, verifying eboot...", titleid, pid,
            already_open ? " (already open)" : "");
     ps5_log_flush();
@@ -1783,7 +1789,19 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
             if (!apply_base_highres_heap(pid, base, g_cfg.base_highres, g_cfg.res_pct, g_cfg.fg))
                 logmsg("WARN", "base_highres heap expansion not applied; continuing with stock heap");
         }
-        if (g_cfg.fg && prof->has_fg_runtime && rw_scratch_ok && !fg_pool_reserved) {
+        if (g_cfg.fgng && prof->has_fg_runtime && prof->fgng_shared_rva && !fg_pool_reserved) {
+            if (verify_main_pool(pid, base, "fgng")) {
+                if (write_main_pool(pid, base, POOL_STOCK - 0x40000000ull, "fgng")) {
+                    fgng_pool_ok = 1;
+                    fg_pool_reserved = 1;
+                    logmsg("OK", "fgng: reserved 1024 MB from main pool (%llu -> %llu MB)",
+                           (unsigned long long)(POOL_STOCK >> 20),
+                           (unsigned long long)((POOL_STOCK - 0x40000000ull) >> 20));
+                } else {
+                    logmsg("WARN", "fgng: failed to reserve 1024 MB from main pool; continuing");
+                }
+            }
+        } else if (g_cfg.fg && !g_cfg.fgng && prof->has_fg_runtime && rw_scratch_ok && !fg_pool_reserved) {
             if (verify_main_pool(pid, base, "fg_rt")) {
                 if (write_main_pool(pid, base, POOL_STOCK - 0x04000000ull, "fg_rt"))
                     logmsg("OK", "fg_rt: reserved 64 MB from main pool (%llu -> %llu MB)",
@@ -1910,7 +1928,7 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     }
 
     int hz_prev_active = 0;
-    if (g_cfg.refresh_hz != REFRESH_HZ_60 && rw_scratch_ok) {
+    if (!g_cfg.fgng && g_cfg.refresh_hz != REFRESH_HZ_60 && rw_scratch_ok) {
         uint8_t tmp[4];
         uint32_t prev_st = 0;
         if (!proc_read(pid, base + prof->force120_status_rva, tmp, 4))
@@ -1930,7 +1948,20 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
         }
     }
 
-    if (g_cfg.fg) {
+    /* Strictly mutually exclusive: only 1 Frame Gen engine (FGNG or ViceTuner FG) at once */
+    if (g_cfg.fgng) {
+        int is_pro_hw = 0;
+#ifndef HOST_TEST
+        is_pro_hw = detect_ps5_pro();
+#endif
+        if (!prof->has_fg_runtime || !prof->fgng_shared_rva) {
+            logmsg("INFO", "fgng: not mapped for build %s; skipping", prof->name);
+        } else if (!verify_rw_scratch_page(pid, base, prof->fgng_shared_rva, 0x1000u)) {
+            logmsg("WARN", "fgng: spare page 0x%x not writable; skipping FGNG", prof->fgng_shared_rva);
+        } else {
+            fgng_hooked = fgng_install_launch(pid, base, frozen, &fgng_alr, &g_cfg, is_pro_hw, fgng_pool_ok);
+        }
+    } else if (g_cfg.fg) {
         if (!prof->has_fg_runtime) {
             logmsg("INFO", "fg_rt: not yet mapped for build %s; skipping", prof->name);
         } else if (!rw_scratch_ok) {
@@ -1968,7 +1999,7 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     }
 #endif
 
-    if (rw_scratch_ok)
+    if (rw_scratch_ok && !g_cfg.fgng && !fgng_hooked && !fgng_alr)
         hook_fg_rt_upscalers(pid, base);
 
     if (force120_hooked) {
@@ -2009,7 +2040,7 @@ static int patch_gtavi_session(uint32_t pid, const char *titleid, int already_op
     }
 
 #ifndef HOST_TEST
-    if (rw_scratch_ok)
+    if (rw_scratch_ok && !g_cfg.fgng && !fgng_hooked && !fgng_alr)
         start_lfc(pid, base, hz_active, already_open);
 #endif
 
@@ -2027,7 +2058,7 @@ static int need_early_freeze(void) {
     return need_fast_poll() || g_cfg.skip_intro || g_cfg.refresh_hz != REFRESH_HZ_60 || g_cfg.output_res != 0 ||
            g_cfg.pro_rt_half != 0 || g_cfg.pro_taa2u != 0 || g_cfg.low_shadows != 0 ||
            g_cfg.low_reflections != 0 || g_cfg.low_volumetric != 0 || g_cfg.lod_scale != 0 ||
-           g_cfg.low_bvh != 0 || g_cfg.motion_blur == 0 || g_cfg.fg != 0 || g_cfg.weather_fix != 0;
+           g_cfg.low_bvh != 0 || g_cfg.motion_blur == 0 || g_cfg.fg != 0 || g_cfg.fgng != 0 || g_cfg.weather_fix != 0;
 }
 
 int main(void) {
@@ -2096,6 +2127,20 @@ int main(void) {
             if (kill((pid_t)patched_pid, 0) == 0) {
 #ifndef HOST_TEST
                 vt_bridge_poll(50);
+                if (g_active_base && !g_xom_mode && (g_cfg.fgng || fgng_host_is_active())) {
+                    int cpu_c = 0, soc_c = 0, hz_chg = 0, hz_val = 0;
+                    struct fgng_telemetry ft;
+                    read_ps5_temps(&cpu_c, &soc_c);
+                    fgng_host_tick(patched_pid, g_active_base, &g_cfg, cpu_c, soc_c, &hz_chg, &hz_val);
+                    fgng_host_get_telemetry(&ft);
+                    vt_bridge_set_fgng_telemetry(
+                        ft.state, ft.copy_state, ft.generator, ft.mode,
+                        ft.game_fps, ft.gen_fps, ft.shown_fps, ft.added_per_frame,
+                        ft.hdr_on, ft.ui_masks_on, ft.al_state, ft.upscaler_calls,
+                        ft.warp_frames, ft.fsr3_frames, ft.fail_code, ft.status_msg);
+                    if (hz_chg)
+                        vt_bridge_set_compat(hz_val, 0, NULL);
+                }
 #else
                 usleep(IDLE_POLL_USEC);
 #endif
@@ -2106,6 +2151,7 @@ int main(void) {
             g_active_pid = 0;
             g_active_base = 0;
             g_xom_mode = 0;
+            fgng_host_reset_session();
 #ifndef HOST_TEST
             g_lfc_ready = 0;
             vt_bridge_detach();

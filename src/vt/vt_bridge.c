@@ -1043,6 +1043,7 @@ int vt_bridge_diagnostics_json(char *buf, size_t cap, int dry_run) {
         "\"sky_fix\":%d,\"lod_lock\":%d,\"quality_lock\":%d},"
         "\"fg\":{\"enabled\":%u,\"mode\":%u,\"reg_state\":%u,\"flips\":%u,\"skips\":%u,"
         "\"avg_us\":%u,\"paced_us\":%u,\"q\":[%u,%u],\"skip_why\":[%u,%u,%u,%u,%u]},"
+        "\"fgng\":{\"enabled\":%u,\"state\":%u,\"gen\":%u,\"mode\":%u,\"game_fps\":%u,\"shown_fps\":%u,\"ui_masks\":%u,\"msg\":\"%s\"},"
         "\"lfc\":{\"enabled\":%u,\"rate\":%d,\"changes\":%u},"
         "\"drs\":{\"target\":%u,\"pct\":%u,\"max_pct\":%u},"
         "\"compat_flags\":%u,\"compat_warn\":\"%s\"}",
@@ -1052,6 +1053,9 @@ int vt_bridge_diagnostics_json(char *buf, size_t cap, int dry_run) {
         g_st.cfg.fg, g_st.cfg.fg_mode, g_st.fg_reg_state, g_st.fg_flips, g_st.fg_skips,
         g_st.fg_avg_dt_us, paced_us, q_head, q_tail,
         skip_why[0], skip_why[1], skip_why[2], skip_why[3], skip_why[4],
+        g_st.cfg.fgng, g_st.fgng_state, g_st.fgng_gen_live, g_st.fgng_mode_live,
+        g_st.fgng_game_fps, g_st.fgng_shown_fps, g_st.fgng_ui_masks_on,
+        g_st.fgng_status_msg[0] ? g_st.fgng_status_msg : "",
         g_st.cfg.lfc, g_st.lfc_rate, g_st.lfc_changes,
         g_st.cfg.drs, g_st.drs_pct, g_st.drs_max_pct,
         compat, warn);
@@ -1351,6 +1355,32 @@ void vt_bridge_set_compat(int hz120_active, int fg_cave_conflict, const char *ti
     }
 }
 
+void vt_bridge_set_fgng_telemetry(uint32_t state, uint32_t copy_state, uint32_t gen_live,
+                                  uint32_t mode_live, uint32_t game_fps, uint32_t gen_fps,
+                                  uint32_t shown_fps, uint32_t added, uint32_t hdr_on,
+                                  uint32_t ui_masks_on, uint32_t al_state,
+                                  uint32_t upscaler_calls, uint32_t warp_frames,
+                                  uint32_t fsr3_frames, uint32_t fail_code,
+                                  const char *status_msg) {
+    g_st.fgng_state          = state;
+    g_st.fgng_copy_state     = copy_state;
+    g_st.fgng_gen_live       = gen_live;
+    g_st.fgng_mode_live      = mode_live;
+    g_st.fgng_game_fps       = game_fps;
+    g_st.fgng_gen_fps        = gen_fps;
+    g_st.fgng_shown_fps      = shown_fps;
+    g_st.fgng_added          = added;
+    g_st.fgng_hdr_on         = hdr_on;
+    g_st.fgng_ui_masks_on    = ui_masks_on;
+    g_st.fgng_al_state       = al_state;
+    g_st.fgng_upscaler_calls = upscaler_calls;
+    g_st.fgng_warp_frames    = warp_frames;
+    g_st.fgng_fsr3_frames    = fsr3_frames;
+    g_st.fgng_fail_code      = fail_code;
+    snprintf(g_st.fgng_status_msg, sizeof(g_st.fgng_status_msg), "%s",
+             status_msg ? status_msg : "");
+}
+
 void vt_bridge_set_drs_bounds(uint32_t boot_res_pct, uint32_t output_res) {
     g_st.drs_max_pct = boot_res_pct;
     g_st.drs_pct     = boot_res_pct;
@@ -1450,6 +1480,22 @@ void vt_bridge_detach(void) {
     g_st.fg_avg_dt_us  = 0u;
     g_st.fg_rate       = 0u;
     g_st.fg_reg_state  = 0u;
+    g_st.fgng_state    = 0u;
+    g_st.fgng_copy_state = 0u;
+    g_st.fgng_gen_live = 0u;
+    g_st.fgng_mode_live = 0u;
+    g_st.fgng_game_fps = 0u;
+    g_st.fgng_gen_fps  = 0u;
+    g_st.fgng_shown_fps = 0u;
+    g_st.fgng_added    = 0u;
+    g_st.fgng_hdr_on   = 0u;
+    g_st.fgng_ui_masks_on = 0u;
+    g_st.fgng_al_state = 0u;
+    g_st.fgng_upscaler_calls = 0u;
+    g_st.fgng_warp_frames = 0u;
+    g_st.fgng_fsr3_frames = 0u;
+    g_st.fgng_fail_code = 0u;
+    g_st.fgng_status_msg[0] = '\0';
     g_st.lfc_rate      = -1;
     g_st.lfc_changes   = 0u;
     g_st.hz120_active  = 0;
@@ -1678,9 +1724,8 @@ void vt_bridge_poll(int timeout_ms) {
         uint64_t dfc = fc - g_last_fc;
         g_st.live_fps = (float)dfc * 1000.0f / (float)dt;
         /* Universal Auto 120 FPS in Pause/Map menu on 120 Hz displays (works in
-         * FG, VRR LFC, and plain native modes — TAA2U/PSSR 3D upscaler stops in
-         * Pause/Map while Timecycle keeps ticking, and resumes immediately in gameplay). */
-        if (g_st.hz120_active &&
+         * FG, VRR LFC, and plain native modes — skipped while FGNG owns flip pacing). */
+        if (g_st.hz120_active && !g_st.cfg.fgng && g_st.fgng_state == 0u &&
             (g_pause_120_active || (g_st.cfg.fps > 0u && g_st.cfg.fps < 120u)) &&
             g_io.write_mem) {
             uint32_t exec_now = 0u;
@@ -1748,8 +1793,8 @@ void vt_bridge_poll(int timeout_ms) {
                 g_last_exec_cnt = exec_now;
             }
         }
-        /* Hook DualSense shortcuts when FG is OFF (works on both 60 Hz and 120 Hz, any FPS) */
-        if (!g_pad_shortcut_hooked && g_st.fg_reg_state == 0u && fc >= 60u && g_io.hook_pad_fn)
+        /* Hook DualSense shortcuts when FG and FGNG are OFF (FGNG hooks scePadReadState for Anti-Lag) */
+        if (!g_pad_shortcut_hooked && g_st.fg_reg_state == 0u && !g_st.cfg.fgng && g_st.fgng_state == 0u && fc >= 60u && g_io.hook_pad_fn)
             g_pad_shortcut_hooked = g_io.hook_pad_fn((uint32_t)g_st.game_pid, g_st.game_base);
         if (g_st.cfg.auto_fps == 40u || g_st.cfg.auto_fps == 60u) {
             float target = (float)g_st.cfg.auto_fps;

@@ -16,8 +16,8 @@ endif
 TOOL_VERSION := $(shell sed -n 's/^\#define TOOL_VERSION "\(.*\)"/\1/p' gtavi-unlockfps.c)
 ELF := KacpersViceTuner_v$(TOOL_VERSION).elf
 
-CFLAGS := -Wall -Wextra -Werror -Os -I. -Icore -Ifg -Ilfc -Ivt
-CORE_SRCS := gtavi-unlockfps.c core/build_profile.c core/ps5_sys.c core/ptwalk.c core/force120_host.c core/heap_patch.c fg/fg_host.c lfc/lfc_host.c
+CFLAGS := -Wall -Wextra -Werror -Os -I. -Icore -Ifg -Ifgng -Ifgng/abi/common -Ifgng/abi/loader -Ilfc -Ivt
+CORE_SRCS := gtavi-unlockfps.c core/build_profile.c core/ps5_sys.c core/ptwalk.c core/force120_host.c core/heap_patch.c fg/fg_host.c fgng/fgng_host.c fgng/abi/loader/uiscan.c lfc/lfc_host.c
 VT_SRCS := vt/vt_bridge.c vt/vt_config.c vt/vt_web.c vt/vt_timecycle.c vt/vt_camera.c vt/vt_antidowngrade.c vt/vt_mediatile.c
 VT_LIBS := -lSceIpmi -lSceAppInstUtil -lSceUserService -lSceSystemService -lSceVideoOut -lSceRegMgr
 FG_CFLAGS := -Oz -fPIE -ffreestanding -fno-stack-protector -fomit-frame-pointer \
@@ -71,13 +71,16 @@ vt_icon_data.h: ../assets/icon0.png
 	  od -An -tx1 -v ../assets/icon0.png | awk '{ for (i=1; i<=NF; i++) printf "0x%s,", $$i; printf "\n"; }'; \
 	  echo '};'; } > $@
 
-gtavi: fg_runtime_blob.h lfc_runtime_blob.h fg_shader_blob.h vt_ui_blob.h vt_icon_data.h
+fgng_blobs.h: ../tools/fetch_fgng_blobs.py
+	python3 ../tools/fetch_fgng_blobs.py $@
+
+gtavi: fg_runtime_blob.h lfc_runtime_blob.h fg_shader_blob.h fgng_blobs.h vt_ui_blob.h vt_icon_data.h
 	$(CC) $(CFLAGS) -o "$(ELF)" $(CORE_SRCS) $(VT_SRCS) $(VT_LIBS)
 
 send: gtavi
 	$(PS5_DEPLOY) -h $(PS5_HOST) -p $(PS5_PORT) "$(ELF)"
 
 clean:
-	rm -f "$(ELF)" gtavi-unlockfps.elf fg_runtime.o fg_runtime.elf fg_runtime.bin fg_runtime_blob.h fg_blend.o fg_blend.bin fg_shader_blob.h vt_ui_blob.h vt_icon_data.h lfc_runtime.o lfc_runtime.elf lfc_runtime.bin lfc_runtime_blob.h
+	rm -f "$(ELF)" gtavi-unlockfps.elf fg_runtime.o fg_runtime.elf fg_runtime.bin fg_runtime_blob.h fg_blend.o fg_blend.bin fg_shader_blob.h fgng_blobs.h vt_ui_blob.h vt_icon_data.h lfc_runtime.o lfc_runtime.elf lfc_runtime.bin lfc_runtime_blob.h
 
 .PHONY: all gtavi send clean

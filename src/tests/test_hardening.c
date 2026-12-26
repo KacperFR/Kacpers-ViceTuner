@@ -11,6 +11,11 @@
 #include "build_profile.h"
 #include "fg_runtime.h"
 #include "fg_sched.h"
+#include "fgng_host.h"
+#include "ng_inject.h"
+#include "ng_launch.h"
+#include "ng_apply.h"
+#include "ng_pad.h"
 #include "heap_patch.h"
 #include "lfc_runtime.h"
 #include "patch_data.h"
@@ -1610,6 +1615,133 @@ static void test_skip_intro(void) {
     assert(prx_text_mdbg_readable(1, MOCK_BASE, 8u) == 0);
 }
 
+static void test_fgng_integration_and_exclusion(void) {
+    struct vt_config cfg;
+    char warn[256];
+    char json[2048];
+    uint32_t flags;
+
+    /* 1. Strict 1-Frame-Gen-at-once mutual exclusion via set_kv & clamp */
+    vt_config_defaults(&cfg);
+    assert(cfg.fg == 0u && cfg.fgng == 0u);
+
+    assert(vt_config_set_kv(&cfg, "fg", "1") == 0);
+    assert(cfg.fg == 1u && cfg.fgng == 0u);
+
+    assert(vt_config_set_kv(&cfg, "fgng", "1") == 0);
+    assert(cfg.fgng == 1u && cfg.fg == 0u); /* enabling FGNG auto-disables ViceTuner FG */
+
+    assert(vt_config_set_kv(&cfg, "fg", "1") == 0);
+    assert(cfg.fg == 1u && cfg.fgng == 0u); /* enabling ViceTuner FG auto-disables FGNG */
+
+    /* Hand-edited both=1 in struct -> clamp enforces strictly 1 active */
+    cfg.fg = 1u;
+    cfg.fgng = 1u;
+    vt_config_clamp(&cfg);
+    assert((cfg.fg == 0u) != (cfg.fgng == 0u));
+    assert(cfg.fgng == 1u && cfg.fg == 0u);
+
+    /* Setting fg=0 must NOT turn off fgng, and fgng=0 must NOT turn off fg */
+    assert(vt_config_set_kv(&cfg, "fg", "0") == 0);
+    assert(cfg.fgng == 1u && cfg.fg == 0u);
+    assert(vt_config_set_kv(&cfg, "fg", "1") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng", "0") == 0);
+    assert(cfg.fg == 1u && cfg.fgng == 0u);
+
+    /* 2. FGNG config keys + JSON + compatibility checks */
+    assert(vt_config_set_kv(&cfg, "fgng", "1") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_generator", "1") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_mode", "1") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_sharpen", "68") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_color", "2") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_scenes", "2") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_hud", "1") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_ui_masks", "1") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_anti_lag", "1") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_fps_counter", "2") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_hdr", "1") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_queue", "3") == 0);
+    assert(vt_config_set_kv(&cfg, "fgng_vrr_pace", "2") == 0);
+    assert(vt_config_to_json(&cfg, json, sizeof(json)) > 0);
+    assert(strstr(json, "\"fgng\":1") != NULL);
+    assert(strstr(json, "\"fg\":0") != NULL);
+    assert(strstr(json, "\"fgng_generator\":1") != NULL);
+    assert(strstr(json, "\"fgng_mode\":1") != NULL);
+
+    /* Compat notices: output_res!=0, highres heap, lfc */
+    cfg.output_res = 1080u;
+    cfg.pro_highres = 1u;
+    cfg.lfc = 1u;
+    flags = vt_check_compat(&cfg, 1, warn, sizeof(warn));
+    assert((flags & VT_COMPAT_FGNG_OUT_RES) != 0u);
+    assert((flags & VT_COMPAT_FGNG_HIGHRES) != 0u);
+    assert((flags & VT_COMPAT_LFC_WITH_FG) != 0u);
+
+    /* 3. fgng_fill_ng_cfg mapping & ViceTuner isolation */
+    {
+        struct ng_cfg ng;
+        fgng_fill_ng_cfg(&ng, &cfg);
+        assert(ng.enabled == 1);
+        assert(ng.generator == 1);
+        assert(ng.mode == 1);
+        assert(ng.sharpen == 68);
+        assert(ng.color == 2);
+        assert(ng.scenes == 2);
+        assert(ng.hud == 1);
+        assert(ng.ui_masks == 1);
+        assert(ng.anti_lag == 1);
+        assert(ng.fps_counter == 2);
+        assert(ng.hdr == 1);
+        assert(ng.queue == 3);
+        assert(ng.vrr_pace == 2);
+        assert(ng.web == 0 && ng.web_qr == 0 && ng.game_menu == 0 && ng.report == 0);
+    }
+
+    /* 4. Stub bundle placeholder patching */
+    {
+        uint8_t bundle[FGNG_BUNDLE_SIZE];
+        uint8_t rstub[32], fstub[32], astub[32], pstub[32];
+        uint64_t shared = 0x000000010da25000ull;
+        uint64_t v = 0ull;
+        memset(rstub, 0x90, sizeof(rstub));
+        memset(fstub, 0x90, sizeof(fstub));
+        memset(astub, 0x90, sizeof(astub));
+        memset(pstub, 0x90, sizeof(pstub));
+        v = NG_REGSTUB_PLACEHOLDER;   memcpy(rstub + 8, &v, 8u);
+        v = NG_STUB_PLACEHOLDER;      memcpy(fstub + 8, &v, 8u);
+        v = NG_APPLYSTUB_PLACEHOLDER; memcpy(astub + 8, &v, 8u);
+        v = NG_PADSTUB_PLACEHOLDER;   memcpy(pstub + 8, &v, 8u);
+        assert(fgng_build_stub_bundle(bundle, shared, rstub, sizeof(rstub),
+                                      fstub, sizeof(fstub), astub, sizeof(astub),
+                                      pstub, sizeof(pstub)) == 1);
+        memcpy(&v, bundle + FGNG_OFF_REGSTUB + 8, 8u);
+        assert(v == shared + NG_LAUNCH_OFFSET);
+        memcpy(&v, bundle + FGNG_OFF_STUB + 8, 8u);
+        assert(v == shared);
+        memcpy(&v, bundle + FGNG_OFF_APPLYSTUB + 8, 8u);
+        assert(v == shared + NG_APPLY_OFFSET);
+        memcpy(&v, bundle + FGNG_OFF_PADSTUB + 8, 8u);
+        assert(v == shared + NG_PAD_OFFSET);
+        /* Missing placeholder rejected */
+        memset(pstub, 0x90, sizeof(pstub));
+        assert(fgng_build_stub_bundle(bundle, shared, rstub, sizeof(rstub),
+                                      fstub, sizeof(fstub), astub, sizeof(astub),
+                                      pstub, sizeof(pstub)) == 0);
+    }
+
+    /* 5. Verify both 01.000-01.002 and 01.003.001 profiles have clean non-overlapping FGNG .bss pages */
+    for (size_t i = 0; i < vt_profile_count(); i++) {
+        const struct vt_build_profile *p = vt_profile_by_index(i);
+        assert(p->fgng_shared_rva != 0u);
+        assert((p->fgng_shared_rva & 0xfffu) == 0u);
+        assert(p->fgng_shared_rva + 0x1000u <= p->vt_tc_shm_rva ||
+               p->fgng_shared_rva >= p->lfc_rt_ctx_rva + 0x1000u);
+        assert(p->fgng_shared_rva + 0x1000u <= p->new_array_rva ||
+               p->fgng_shared_rva >= p->new_array_end_rva);
+        assert(p->fg_pass2_end_rva - p->fg_rt_cave_min_rva >= FGNG_BUNDLE_SIZE);
+    }
+}
+
 int main(void) {
     test_skip_intro();
     test_transactional_hooks();
@@ -1620,6 +1752,7 @@ int main(void) {
     test_fg_host_helpers();
     test_profiles_and_classic_weather();
     test_xom_data_only_mode();
+    test_fgng_integration_and_exclusion();
     printf("all hardening, fault-injection & compat tests passed\n");
     return 0;
 }

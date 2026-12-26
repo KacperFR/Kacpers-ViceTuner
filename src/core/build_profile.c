@@ -91,6 +91,10 @@ static const struct vt_build_profile g_profiles[] = {
         .force120_status_rva = FORCE120_STATUS_RVA,
         .fg_rt_ctx_rva = FG_RT_CTX_RVA,
         .lfc_rt_ctx_rva = LFC_RT_CTX_RVA,
+        .fgng_shared_rva = 0x0e7c7000u,
+        .fgng_image_end_rva = 0x0e7c8000u,
+        .fgng_upscaler_active_rva = 0x0b3d2138u,
+        .fgng_taa2u_obj_rva = 0x0b3d2db0u,
 
         .force120_sym_rva = FORCE120_SYM_RVA,
         .vt_drs_scale_rva = VT_DRS_SCALE_RVA,
@@ -227,6 +231,12 @@ static const struct vt_build_profile g_profiles[] = {
         .force120_status_rva = 0x0dba2c80u,
         .fg_rt_ctx_rva = 0x0dba2f80u,
         .lfc_rt_ctx_rva = 0x0dba3080u,
+        /* 4 KB zero-xref RW .bss page inside verified unused 0x0da24000..0x0da2c000
+         * (strictly below new_array_rva 0x0da2c000 and ViceTuner scratch 0x0dba2680) */
+        .fgng_shared_rva = 0x0da25000u,
+        .fgng_image_end_rva = 0x0e6e2000u,
+        .fgng_upscaler_active_rva = 0u,
+        .fgng_taa2u_obj_rva = 0u,
 
         /* Host-written / game-read-only tables in zeroed PH3 RELRO tail (0x0a349ba0..0x0a34b2a0) */
         .force120_sym_rva = 0x0a349ba0u,

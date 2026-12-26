@@ -94,6 +94,10 @@ struct vt_build_profile {
     uint32_t force120_status_rva;
     uint32_t fg_rt_ctx_rva;
     uint32_t lfc_rt_ctx_rva;
+    uint32_t fgng_shared_rva;       /* 4 KB zero-xref RW .bss page for FGNG ng_spare.h (0 = unsupported) */
+    uint32_t fgng_image_end_rva;    /* eboot.bin image end RVA for external GOT symbol checks */
+    uint32_t fgng_upscaler_active_rva; /* optional ptr to active upscaler object (0 = auto-detect) */
+    uint32_t fgng_taa2u_obj_rva;    /* optional TAA2U object RVA for FOV cut-limit check (0 = skip) */
 
     /* Host-written / game-read-only RELRO tail tables */
     uint32_t force120_sym_rva;

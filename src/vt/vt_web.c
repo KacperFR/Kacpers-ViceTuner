@@ -253,7 +253,7 @@ static void handle_client(int cfd, struct vt_state *st) {
     }
 
     if (strcmp(method, "GET") == 0 && strcmp(path, "/api/status") == 0) {
-        char sl_json[512], cfg_json[768], cam_json[128], cwarn[256], out[3072];
+        char sl_json[512], cfg_json[1280], cam_json[128], cwarn[256], out[4096];
         vt_sliders_to_json(&st->sliders, sl_json, sizeof(sl_json));
         vt_config_to_json(&st->cfg, cfg_json, sizeof(cfg_json));
         vt_camera_to_json(&st->cam, cam_json, sizeof(cam_json));
@@ -265,6 +265,10 @@ static void handle_client(int cfd, struct vt_state *st) {
             "\"lod_lock\":%u,\"sky_fix\":%u,\"quality_lock\":%u,"
             "\"fg_flips\":%u,\"fg_skips\":%u,\"fg_avg_dt_us\":%u,"
             "\"fg_rate\":%u,\"fg_reg_state\":%u,"
+            "\"fgng\":{\"state\":%u,\"copy\":%u,\"gen\":%u,\"mode\":%u,"
+            "\"game_fps\":%u,\"gen_fps\":%u,\"shown_fps\":%u,\"added\":%u,"
+            "\"hdr\":%u,\"ui_masks\":%u,\"al_state\":%u,\"upscaler_calls\":%u,"
+            "\"warp_frames\":%u,\"fsr3_frames\":%u,\"fail\":%u,\"msg\":\"%s\"},"
             "\"lfc_rate\":%d,\"lfc_changes\":%u,"
             "\"cpu_temp_c\":%d,\"soc_temp_c\":%d,\"is_pro\":%d,"
             "\"fw_str\":\"%x.%02x\",\"hz120\":%d,\"vrr_on\":%d,\"vrr_min_hz\":%u,\"vrr_max_hz\":%u,\"fg_conflict\":%d,\"xom_mode\":%d,\"xom_lock\":%u,"
@@ -276,6 +280,11 @@ static void handle_client(int cfd, struct vt_state *st) {
             st->shm.count, st->lod_lock, st->sky_fix, st->quality_lock,
             st->fg_flips, st->fg_skips, st->fg_avg_dt_us,
             st->fg_rate, st->fg_reg_state,
+            st->fgng_state, st->fgng_copy_state, st->fgng_gen_live, st->fgng_mode_live,
+            st->fgng_game_fps, st->fgng_gen_fps, st->fgng_shown_fps, st->fgng_added,
+            st->fgng_hdr_on, st->fgng_ui_masks_on, st->fgng_al_state, st->fgng_upscaler_calls,
+            st->fgng_warp_frames, st->fgng_fsr3_frames, st->fgng_fail_code,
+            st->fgng_status_msg[0] ? st->fgng_status_msg : "",
             st->lfc_rate, st->lfc_changes,
             st->cpu_temp_c, st->soc_temp_c, st->is_pro,
             st->fw_ver >> 24, (st->fw_ver >> 16) & 0xffu,
